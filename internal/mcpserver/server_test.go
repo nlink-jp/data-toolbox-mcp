@@ -54,6 +54,12 @@ func serveOver(t *testing.T, register func(*Server)) (io.Reader, io.WriteCloser,
 // here writes the handshake by hand.
 func open(t *testing.T, register func(*Server)) *client.Client {
 	t.Helper()
+	return openWith(t, register, client.Options{})
+}
+
+// openWith is open with the client's options (CancelNotice, say).
+func openWith(t *testing.T, register func(*Server), opts client.Options) *client.Client {
+	t.Helper()
 	out, in, stop := serveOver(t, register)
 	conn, err := client.NewLineConn(out, in, func() { _ = in.Close() }, client.LineOptions{})
 	if err != nil {
@@ -61,7 +67,8 @@ func open(t *testing.T, register func(*Server)) *client.Client {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	cl, err := client.Open(ctx, conn, client.Options{Client: mcp.Implementation{Name: "test", Version: "0"}})
+	opts.Client = mcp.Implementation{Name: "test", Version: "0"}
+	cl, err := client.Open(ctx, conn, opts)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -208,6 +215,63 @@ func TestAgainstTheProbeClients(t *testing.T) {
 		if want := probe.Expect(kind, probe.ServerDual); r.Outcome != want || len(r.Violations) != 0 || len(r.Warnings) != 0 {
 			t.Errorf("%v probe client: outcome %s (want %s), violations %v, warnings %v, error %s",
 				kind, r.Outcome, want, r.Violations, r.Warnings, r.Error)
+		}
+	}
+}
+
+// notifications/cancelled reaches the handler: its ctx ends (the module
+// cancels the call), so a tool's podman exec is killed (ADR-0013).
+func TestACancelledCallCancelsTheHandler(t *testing.T) {
+	ended := make(chan error, 1)
+	cl := openWith(t, func(s *Server) {
+		s.RegisterTool(Tool{Name: "wait", InputSchema: objSchema}, func(ctx context.Context, _ json.RawMessage) (any, error) {
+			select {
+			case <-ctx.Done():
+				ended <- ctx.Err()
+			case <-time.After(5 * time.Second):
+				ended <- nil
+			}
+			return "done", nil
+		})
+	}, client.Options{CancelNotice: true})
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	if _, err := cl.CallTool(ctx, "wait", nil, nil); err == nil {
+		t.Fatal("the cancelled call returned a result")
+	}
+	select {
+	case err := <-ended:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("the handler's ctx ended with %v, want context.Canceled", err)
+		}
+	case <-time.After(6 * time.Second):
+		t.Fatal("the handler never returned")
+	}
+}
+
+// Calls sent side by side wait behind the running one, as before the module:
+// QueueDepth 256, where the module's default of 16 would refuse the 17th as
+// "server busy".
+func TestCallsSentSideBySideAllWait(t *testing.T) {
+	cl := open(t, func(s *Server) {
+		s.RegisterTool(Tool{Name: "slow", InputSchema: objSchema}, func(context.Context, json.RawMessage) (any, error) {
+			time.Sleep(20 * time.Millisecond)
+			return "ok", nil
+		})
+	})
+	const n = 24
+	errs := make(chan error, n)
+	for i := 0; i < n; i++ {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			_, err := cl.CallTool(ctx, "slow", nil, nil)
+			errs <- err
+		}()
+	}
+	for i := 0; i < n; i++ {
+		if err := <-errs; err != nil {
+			t.Errorf("call refused: %v", err)
 		}
 	}
 }
