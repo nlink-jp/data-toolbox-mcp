@@ -29,6 +29,7 @@ The server is LLM-agnostic: it speaks plain MCP over stdio and never talks to an
 - **Podman sandbox** with `network=none` by default; CPU / memory / timeout caps configurable. ([ADR-0002](docs/en/adr/0002-podman-engine-choice.md))
 - **Python runtime** (`duckdb`, `pandas`, `polars`, `pyarrow` bundled). ([ADR-0003](docs/en/adr/0003-python-only-runtime.md))
 - **stdio transport only** — no network exposure, no auth needed. ([ADR-0004](docs/en/adr/0004-stdio-only-transport.md))
+- **Both eras of the MCP protocol**: the 2026-07-28 revision (clients that probe with `server/discover`) and the earlier `initialize` handshake (2025-11-25, 2025-06-18, 2024-11-05), through the organization's module [nlink-jp/mcp](https://github.com/nlink-jp/mcp). Requests piped in are all answered before the server exits at end of input. ([ADR-0013](docs/en/adr/0013-mcp-through-nlink-jp-mcp.md))
 - **No registry push** — the runtime Dockerfile is `go:embed`-ed and built locally on first use. ([ADR-0005](docs/en/adr/0005-local-build-image-distribution.md))
 - **Single binary, single version**: `serve` / `build-runtime` / `doctor` / `version` subcommands all ship in one binary.
 - **Structured tool errors**: every tool error has a stable `code` LLM clients can branch on (`path_not_allowed`, `unsupported_language`, `script_failed`, ...).

@@ -28,9 +28,8 @@ Direct `go build` is **forbidden** by project convention; the wrapped form sets 
 | `cmd/` | cobra subcommands (root / serve / build-runtime / doctor / version; `--version` flag too — the org homebrew formula tests it) | A |
 | `runtime/Dockerfile` | Source for the Python runtime container image (embedded via go:embed in Track E) | E |
 | `runtime/requirements.in` / `runtime/requirements.lock` | Package constraints, and the hash-locked list resolved from them that the image installs (embedded alongside the Dockerfile) | v0.8.4 |
-| `internal/transport/` | MCP stdio JSON-RPC framing | B |
-| `internal/jsonrpc/` | JSON-RPC 2.0 types | B |
-| `internal/mcpserver/` | MCP protocol (initialize, tools/list, tools/call); `SetInstructions` fills the initialize `instructions` field | B |
+| `internal/transport/` | Holds the stdin and stdout the server is served over (framing is nlink-jp/mcp's) | B, ADR-0013 |
+| `internal/mcpserver/` | Thin layer over nlink-jp/mcp's `server.ToolServer` (both eras): `RegisterTool` / `Tools` / `Call` / `RequestMeta` / `RawResult`; `SetInstructions` fills the MCP `instructions` | B, ADR-0013 |
 | `internal/tools/instructions.go` | `tools.Instructions`, the initialize-time hint (purpose, work-dir contract, "call describe_runtime") | — |
 | `internal/workspace/` | workspace_id-scoped Podman + DuckDB lifecycle | C |
 | `internal/tools/` | 9 tools: `load_data` / `query_data` / `execute_code` + v0.2.0 `list_workspaces` / `delete_workspace` / `describe_runtime` + v0.3.0 `attach_files` / `load_from_work` + v0.4.0 `describe_workspace` | D, v0.2.0, v0.3.0, v0.4.0 |
@@ -55,9 +54,14 @@ Direct `go build` is **forbidden** by project convention; the wrapped form sets 
 - **ADR-0008**: `attach_files` returns workspace `/work` files as MCP image/text/metadata content blocks. Extension-based dispatch, per-file 10 MiB / cumulative 20 MiB caps (configurable via `[attach]`), path-traversal defense-in-depth.
 - **ADR-0009**: `load_from_work` table-izes a `/work/<sub>` file directly (the file is already in the sandbox). `file_path` must start with `/work/`.
 - **ADR-0011**: Every tool except `describe_runtime` takes a required `work_dir`; the workspace is `<work_dir>/<workspace_id>/`, so `host_work_dir` is a path the caller can open. `workspace_dir` and `allowed_paths` are removed — `load_data` is guarded by a fixed credential blacklist, and the container name carries a digest of the work dir.
+- **ADR-0012**: path judgement is nlink-jp/pathguard's; no copy of the list is kept.
+- **ADR-0013**: the MCP protocol layer is nlink-jp/mcp's `server.ToolServer` (both eras). `internal/mcpserver` keeps the registration API; every tool decodes its arguments through `decodeArgs`, which refuses an undeclared name (organization ADR-021 §4).
 - **ADR-0010** (v0.4.0): UX polish — `describe_workspace` (table+columns), `query_data` returns `truncated/total` + table-not-found hint in `details`, `delete_workspace` accepts `dry_run: true` for preview, four tool descriptions gain a one-line hint.
 
 ## Gotchas
+
+- **The MCP protocol is nlink-jp/mcp's** (ADR-0013, organization ADR-030 §6). Nothing outside the module handles `initialize` or `server/discover`; tests open the server with the module's `client` and run its three probe clients. The e2e under `e2e/` is the stand-in for a client and writes the handshake itself. An unknown tool is -32602, and `tools/*` before initialize is -32602 — the module's rules.
+- **Every tool decodes through `decodeArgs`** (`internal/tools/args.go`): `json.Unmarshal` dropped an undeclared argument silently. `TestEveryToolRefusesAnUndeclaredArgumentByName` walks every registered tool.
 
 - macOS users must run `podman machine start` first (see memory `Podman Machine on macOS`).
 - `network=none` is the default; this is also how Q5-4 (pip install) gets gated — flipping `network` to `bridge` is the user-facing knob.
