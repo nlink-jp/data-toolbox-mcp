@@ -34,7 +34,7 @@ func WithRequestMeta(ctx context.Context, meta map[string]json.RawMessage) conte
 //
 // Text content uses Type="text" + Text.
 // Image content uses Type="image" + Data (base64) + MimeType.
-// Per MCP spec 2024-11-05.
+// These are the two content types MCP defines that this server returns.
 type ContentBlock struct {
 	Type     string `json:"type"`
 	Text     string `json:"text,omitempty"`
