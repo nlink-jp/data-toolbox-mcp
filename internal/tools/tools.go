@@ -27,7 +27,8 @@ func Register(srv *mcpserver.Server, mgr *workspace.Manager, cfg *config.Config)
 				"file_path":    {"type":"string","description":"Host absolute path to read. Links are followed; credential and agent-control locations (~/.ssh, ~/.aws and the like) and .env files are refused, whether or not a file is there."},
 				"table_name":   {"type":"string","description":"DuckDB table name to create or replace."}
 			},
-			"required": ["work_dir","workspace_id","file_path","table_name"]
+			"required": ["work_dir","workspace_id","file_path","table_name"],
+			"additionalProperties": false
 		}`),
 	}, func(ctx context.Context, args json.RawMessage) (any, error) {
 		return LoadData(ctx, mgr, cfg, args)
@@ -43,7 +44,8 @@ func Register(srv *mcpserver.Server, mgr *workspace.Manager, cfg *config.Config)
 				"workspace_id": {"type":"string"},
 				"sql":          {"type":"string","description":"DuckDB SQL. Reads only; persistence goes through load_data and execute_code."}
 			},
-			"required": ["work_dir","workspace_id","sql"]
+			"required": ["work_dir","workspace_id","sql"],
+			"additionalProperties": false
 		}`),
 	}, func(ctx context.Context, args json.RawMessage) (any, error) {
 		return QueryData(ctx, mgr, cfg, args)
@@ -60,7 +62,8 @@ func Register(srv *mcpserver.Server, mgr *workspace.Manager, cfg *config.Config)
 				"language":     {"type":"string","enum":["python"]},
 				"code":         {"type":"string","description":"Python source. Use stdout for results."}
 			},
-			"required": ["work_dir","workspace_id","language","code"]
+			"required": ["work_dir","workspace_id","language","code"],
+			"additionalProperties": false
 		}`),
 	}, func(ctx context.Context, args json.RawMessage) (any, error) {
 		return ExecuteCode(ctx, mgr, cfg, args)

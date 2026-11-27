@@ -76,3 +76,30 @@ func TestArgNamesFollowsTheTarget(t *testing.T) {
 		t.Error("a map target must not refuse names")
 	}
 }
+
+// Organization ADR-021 §10: every tool's input schema is closed at its top
+// level, so a client that validates refuses a mistyped argument before
+// sending it. Read from what tools/list carries, every registered tool.
+func TestEveryToolSchemaIsClosed(t *testing.T) {
+	srv := mcpserver.New("data-toolbox-mcp", "test",
+		transport.NewStdioTransport(strings.NewReader(""), io.Discard), nil)
+	cfg := config.Default()
+	Register(srv, workspace.NewManager(cfg, workspace.NewPodmanClient(), WorkspaceCheck), cfg)
+	tools := srv.Tools()
+	if len(tools) == 0 {
+		t.Fatal("no tools are registered")
+	}
+	for _, tool := range tools {
+		var schema struct {
+			Type                 string `json:"type"`
+			AdditionalProperties *bool  `json:"additionalProperties"`
+		}
+		if err := json.Unmarshal(tool.InputSchema, &schema); err != nil {
+			t.Errorf("%s: schema is not JSON: %v", tool.Name, err)
+			continue
+		}
+		if schema.Type != "object" || schema.AdditionalProperties == nil || *schema.AdditionalProperties {
+			t.Errorf("%s: schema is not a closed object (type %q, additionalProperties %v)", tool.Name, schema.Type, schema.AdditionalProperties)
+		}
+	}
+}
