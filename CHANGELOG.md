@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   build alone, so an advisory in a Linux- or Windows-only package could not
   stop a release.
 
+### Fixed
+
+- README links to shell-agent-v2 pointed into the util-series umbrella,
+  which no longer holds it since its archiving; they now go to the archived
+  repository.
+
 ## [0.8.6] - 2026-11-04
 
 ### Changed

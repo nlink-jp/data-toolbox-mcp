@@ -20,7 +20,7 @@ The server is LLM-agnostic: it speaks plain MCP over stdio and never talks to an
 
 ## Why this exists
 
-[shell-agent-v2](https://github.com/nlink-jp/util-series/tree/main/shell-agent-v2) bundles a Wails GUI, an LLM client, and a DuckDB + Podman tool layer in one process. When you want the same data tools from a *different* LLM client, you'd have to reach inside that bundle. `data-toolbox-mcp` extracts the tool layer alone and ships it as a reusable MCP server, so any compliant client can use it.
+[shell-agent-v2](https://github.com/nlink-jp/shell-agent-v2) (now archived) bundled a Wails GUI, an LLM client, and a DuckDB + Podman tool layer in one process. When you want the same data tools from a *different* LLM client, you'd have to reach inside that bundle. `data-toolbox-mcp` extracts the tool layer alone and ships it as a reusable MCP server, so any compliant client can use it.
 
 ## Features
 
@@ -152,7 +152,7 @@ Full model: [`docs/en/reference/architecture.md`](docs/en/reference/architecture
 
 ## Acknowledgements
 
-The tool surface and the per-workspace DuckDB + container pattern are derived from [shell-agent-v2](https://github.com/nlink-jp/util-series/tree/main/shell-agent-v2). `data-toolbox-mcp` extracts and reshapes those ideas as a standalone MCP server.
+The tool surface and the per-workspace DuckDB + container pattern are derived from [shell-agent-v2](https://github.com/nlink-jp/shell-agent-v2). `data-toolbox-mcp` extracts and reshapes those ideas as a standalone MCP server.
 
 ## License
 

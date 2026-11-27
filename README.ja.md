@@ -20,7 +20,7 @@ LLM プロバイダーには一切依存しません。stdio で素の MCP プ�
 
 ## なぜ存在するか
 
-[shell-agent-v2](https://github.com/nlink-jp/util-series/tree/main/shell-agent-v2) は Wails GUI、LLM クライアント、DuckDB + Podman ツール層を 1 プロセスに同梱しています。同じツール層を **別の** LLM クライアントから使いたい場合、その同梱物に手を入れる必要がありました。`data-toolbox-mcp` はツール層だけを抽出し、再利用可能な MCP サーバーとして出荷します。プロトコルに従う任意のクライアントから使えます。
+[shell-agent-v2](https://github.com/nlink-jp/shell-agent-v2)（アーカイブ済み）は Wails GUI、LLM クライアント、DuckDB + Podman ツール層を 1 プロセスに同梱していました。同じツール層を **別の** LLM クライアントから使いたい場合、その同梱物に手を入れる必要がありました。`data-toolbox-mcp` はツール層だけを抽出し、再利用可能な MCP サーバーとして出荷します。プロトコルに従う任意のクライアントから使えます。
 
 ## 機能
 
@@ -151,7 +151,7 @@ default_row_limit = 20000
 
 ## 謝辞
 
-ツール表面と「workspace 単位の DuckDB + コンテナ」パターンは [shell-agent-v2](https://github.com/nlink-jp/util-series/tree/main/shell-agent-v2) から派生しています。`data-toolbox-mcp` はそのアイデアを抽出し、スタンドアロンの MCP サーバーとして再構成しました。
+ツール表面と「workspace 単位の DuckDB + コンテナ」パターンは [shell-agent-v2](https://github.com/nlink-jp/shell-agent-v2) から派生しています。`data-toolbox-mcp` はそのアイデアを抽出し、スタンドアロンの MCP サーバーとして再構成しました。
 
 ## ライセンス
 
