@@ -41,8 +41,8 @@ type DescribeWorkspaceResult struct {
 // to confirm "what's in here?").
 func DescribeWorkspace(ctx context.Context, mgr *workspace.Manager, cfg *config.Config, rawArgs json.RawMessage) (any, error) {
 	var args describeWorkspaceArgs
-	if err := json.Unmarshal(rawArgs, &args); err != nil {
-		return nil, toolerr.Newf(toolerr.CodeInvalidArguments, "invalid arguments: %v", err)
+	if err := decodeArgs(rawArgs, &args); err != nil {
+		return nil, err
 	}
 	if args.WorkspaceID == "" {
 		return nil, toolerr.New(toolerr.CodeMissingArgument, "workspace_id is required")

@@ -43,8 +43,8 @@ var catalogMissingTablePattern = regexp.MustCompile(`(?i)Table(?: with name)?\s+
 // QueryData implements the query_data MCP tool.
 func QueryData(ctx context.Context, mgr *workspace.Manager, cfg *config.Config, rawArgs json.RawMessage) (any, error) {
 	var args queryDataArgs
-	if err := json.Unmarshal(rawArgs, &args); err != nil {
-		return nil, toolerr.Newf(toolerr.CodeInvalidArguments, "invalid arguments: %v", err)
+	if err := decodeArgs(rawArgs, &args); err != nil {
+		return nil, err
 	}
 	if args.WorkspaceID == "" || strings.TrimSpace(args.SQL) == "" {
 		return nil, toolerr.New(toolerr.CodeMissingArgument, "workspace_id and sql are required")

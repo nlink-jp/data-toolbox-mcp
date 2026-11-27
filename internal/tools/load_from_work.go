@@ -27,8 +27,8 @@ type loadFromWorkArgs struct {
 // resolution (defense-in-depth).
 func LoadFromWork(ctx context.Context, mgr *workspace.Manager, cfg *config.Config, rawArgs json.RawMessage) (any, error) {
 	var args loadFromWorkArgs
-	if err := json.Unmarshal(rawArgs, &args); err != nil {
-		return nil, toolerr.Newf(toolerr.CodeInvalidArguments, "invalid arguments: %v", err)
+	if err := decodeArgs(rawArgs, &args); err != nil {
+		return nil, err
 	}
 	if args.WorkspaceID == "" || args.FilePath == "" || args.TableName == "" {
 		return nil, toolerr.New(toolerr.CodeMissingArgument,

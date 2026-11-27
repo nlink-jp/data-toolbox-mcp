@@ -69,8 +69,8 @@ var textExts = map[string]bool{
 // filesystem inspection.
 func AttachFiles(ctx context.Context, _ *workspace.Manager, cfg *config.Config, rawArgs json.RawMessage) (any, error) {
 	var args attachFilesArgs
-	if err := json.Unmarshal(rawArgs, &args); err != nil {
-		return nil, toolerr.Newf(toolerr.CodeInvalidArguments, "invalid arguments: %v", err)
+	if err := decodeArgs(rawArgs, &args); err != nil {
+		return nil, err
 	}
 	if args.WorkspaceID == "" {
 		return nil, toolerr.New(toolerr.CodeMissingArgument, "workspace_id is required")

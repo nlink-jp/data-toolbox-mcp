@@ -33,8 +33,8 @@ type ExecuteCodeResult struct {
 // Only language="python" is accepted (ADR-0003).
 func ExecuteCode(ctx context.Context, mgr *workspace.Manager, cfg *config.Config, rawArgs json.RawMessage) (any, error) {
 	var args executeCodeArgs
-	if err := json.Unmarshal(rawArgs, &args); err != nil {
-		return nil, toolerr.Newf(toolerr.CodeInvalidArguments, "invalid arguments: %v", err)
+	if err := decodeArgs(rawArgs, &args); err != nil {
+		return nil, err
 	}
 	if args.WorkspaceID == "" || args.Code == "" {
 		return nil, toolerr.New(toolerr.CodeMissingArgument, "workspace_id and code are required")

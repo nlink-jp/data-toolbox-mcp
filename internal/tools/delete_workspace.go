@@ -42,8 +42,8 @@ type DeleteWorkspaceDryRunResult struct {
 // dry_run=true: returns a preview without acting.
 func DeleteWorkspace(ctx context.Context, mgr *workspace.Manager, _ *config.Config, rawArgs json.RawMessage) (any, error) {
 	var args deleteWorkspaceArgs
-	if err := json.Unmarshal(rawArgs, &args); err != nil {
-		return nil, toolerr.Newf(toolerr.CodeInvalidArguments, "invalid arguments: %v", err)
+	if err := decodeArgs(rawArgs, &args); err != nil {
+		return nil, err
 	}
 	if args.WorkspaceID == "" {
 		return nil, toolerr.New(toolerr.CodeMissingArgument, "workspace_id is required")

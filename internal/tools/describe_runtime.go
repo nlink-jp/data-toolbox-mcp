@@ -28,7 +28,11 @@ type DescribeRuntimeResult struct {
 // DescribeRuntime implements the describe_runtime MCP tool (ADR-0006).
 // Returns the static manifest plus the live network setting from config.
 // No workspace is ensured, no podman call is made — pure metadata.
-func DescribeRuntime(_ context.Context, _ *workspace.Manager, cfg *config.Config, _ json.RawMessage) (any, error) {
+func DescribeRuntime(_ context.Context, _ *workspace.Manager, cfg *config.Config, rawArgs json.RawMessage) (any, error) {
+	// No arguments — which still means "none", not "any".
+	if err := decodeArgs(rawArgs, &struct{}{}); err != nil {
+		return nil, err
+	}
 	m := runtime.Default
 	// Honor a user-overridden container image from config.
 	if cfg.Container.Image != "" {

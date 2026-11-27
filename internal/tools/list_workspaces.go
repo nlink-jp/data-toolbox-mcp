@@ -24,10 +24,8 @@ type listWorkspacesArgs struct {
 // work_dir, with its last_used time and current container_state.
 func ListWorkspaces(ctx context.Context, mgr *workspace.Manager, _ *config.Config, rawArgs json.RawMessage) (any, error) {
 	var args listWorkspacesArgs
-	if len(rawArgs) > 0 {
-		if err := json.Unmarshal(rawArgs, &args); err != nil {
-			return nil, toolerr.Newf(toolerr.CodeInvalidArguments, "invalid arguments: %v", err)
-		}
+	if err := decodeArgs(rawArgs, &args); err != nil {
+		return nil, err
 	}
 	workDir, err := resolveWorkDir(ctx, args.WorkDir)
 	if err != nil {

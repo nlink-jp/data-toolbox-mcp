@@ -31,8 +31,8 @@ type LoadDataResult struct {
 // result-parsing logic is shared with load_from_work via load_helpers.go.
 func LoadData(ctx context.Context, mgr *workspace.Manager, cfg *config.Config, rawArgs json.RawMessage) (any, error) {
 	var args loadDataArgs
-	if err := json.Unmarshal(rawArgs, &args); err != nil {
-		return nil, toolerr.Newf(toolerr.CodeInvalidArguments, "invalid arguments: %v", err)
+	if err := decodeArgs(rawArgs, &args); err != nil {
+		return nil, err
 	}
 	if args.WorkspaceID == "" || args.FilePath == "" || args.TableName == "" {
 		return nil, toolerr.New(toolerr.CodeMissingArgument,
