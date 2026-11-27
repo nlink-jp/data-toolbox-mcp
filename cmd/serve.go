@@ -57,13 +57,8 @@ func runServe(cmd *cobra.Command, args []string) error {
 		}
 	}()
 
-	if err := srv.Serve(ctx); err != nil {
-		if errors.Is(err, context.Canceled) {
-			return nil
-		}
-		return err
-	}
-	return nil
+	// Serve returns nil for EOF and for a signal's cancellation.
+	return srv.Serve(ctx)
 }
 
 // newServer builds the MCP server that serve runs: the initialize-time

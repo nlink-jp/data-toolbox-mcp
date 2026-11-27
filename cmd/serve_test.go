@@ -1,10 +1,9 @@
 package cmd
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
+	"io"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -12,6 +11,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/nlink-jp/mcp"
+	"github.com/nlink-jp/mcp/client"
 
 	"github.com/nlink-jp/data-toolbox-mcp/internal/config"
 	"github.com/nlink-jp/data-toolbox-mcp/internal/toolerr"
@@ -22,33 +25,38 @@ import (
 
 // The instructions only reach a model if the served server carries them:
 // a constant that nothing sets is an instructions field that is never sent.
-// This drives the server serve builds with an initialize request and reads
-// back what a client would receive.
+// This serves what serve builds and opens it with nlink-jp/mcp's client, as a
+// client would, reading back what it receives.
 func TestServedServerAnswersInitializeWithTheInstructions(t *testing.T) {
 	if tools.Instructions == "" {
 		t.Fatal("tools.Instructions is empty; there is nothing to wire")
 	}
-	in := strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}` + "\n")
-	var out bytes.Buffer
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
 	cfg := config.Default()
-	srv := newServer(transport.NewStdioTransport(in, &out), nil,
+	srv := newServer(transport.NewStdioTransport(inR, outW), nil,
 		workspace.NewManager(cfg, workspace.NewPodmanClient(), tools.WorkspaceCheck), cfg)
 	if len(srv.Tools()) == 0 {
 		t.Error("the served server registers no tools")
 	}
-	if err := srv.Serve(context.Background()); err != nil {
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(context.Background()); _ = outW.Close() }()
+	conn, err := client.NewLineConn(outR, inW, func() { _ = inW.Close() }, client.LineOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cl, err := client.Open(ctx, conn, client.Options{Client: mcp.Implementation{Name: "test", Version: "0"}})
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	if got := cl.Instructions(); got != tools.Instructions {
+		t.Errorf("the served server carries instructions %q, want tools.Instructions", got)
+	}
+	_ = cl.Close()
+	if err := <-done; err != nil {
 		t.Fatalf("serve: %v", err)
-	}
-	var resp struct {
-		Result struct {
-			Instructions string `json:"instructions"`
-		} `json:"result"`
-	}
-	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &resp); err != nil {
-		t.Fatalf("initialize response is not one JSON object: %v\n%s", err, out.String())
-	}
-	if resp.Result.Instructions != tools.Instructions {
-		t.Errorf("the served initialize result carries instructions %q, want tools.Instructions", resp.Result.Instructions)
 	}
 }
 

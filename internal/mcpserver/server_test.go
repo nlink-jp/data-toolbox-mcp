@@ -1,167 +1,213 @@
 package mcpserver
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
-	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/nlink-jp/mcp"
+	"github.com/nlink-jp/mcp/client"
+	"github.com/nlink-jp/mcp/probe"
+
+	"github.com/nlink-jp/data-toolbox-mcp/internal/toolerr"
 	"github.com/nlink-jp/data-toolbox-mcp/internal/transport"
 )
 
-// TestBasicRoundTrip drives the server with a canned sequence of stdio
-// messages and checks that initialize / notifications/initialized / tools/list
-// / tools/call round-trip correctly. Bytes.Buffer reads EOF after exhaustion,
-// which causes Serve to return cleanly.
-func TestBasicRoundTrip(t *testing.T) {
-	in := bytes.NewBufferString(strings.Join([]string{
-		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`,
-		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
-		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
-		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"echo","arguments":{"msg":"hello"}}}`,
-		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"missing","arguments":{}}}`,
-	}, "\n") + "\n")
-
-	var out bytes.Buffer
-	tr := transport.NewStdioTransport(in, &out)
-	srv := New("data-toolbox-mcp", "test", tr, slog.New(slog.NewTextHandler(io.Discard, nil)))
-
-	srv.RegisterTool(Tool{
-		Name:        "echo",
-		Description: "Echo the input msg",
-		InputSchema: json.RawMessage(`{"type":"object","properties":{"msg":{"type":"string"}},"required":["msg"]}`),
-	}, func(ctx context.Context, args json.RawMessage) (any, error) {
-		var in struct {
-			Msg string `json:"msg"`
-		}
-		_ = json.Unmarshal(args, &in)
-		return map[string]string{"echoed": in.Msg}, nil
-	})
-
-	if err := srv.Serve(context.Background()); err != nil {
-		t.Fatalf("serve returned error: %v", err)
-	}
-
-	lines := splitLines(out.String())
-
-	// Notifications get no response, so we expect 4 responses for IDs 1,2,3,4.
-	if got, want := len(lines), 4; got != want {
-		t.Fatalf("got %d response lines, want %d\nout:\n%s", got, want, out.String())
-	}
-
-	// initialize response includes the protocol version and server info.
-	if !strings.Contains(lines[0], `"protocolVersion":"2024-11-05"`) {
-		t.Errorf("initialize response missing protocolVersion: %s", lines[0])
-	}
-	if !strings.Contains(lines[0], `"name":"data-toolbox-mcp"`) {
-		t.Errorf("initialize response missing server name: %s", lines[0])
-	}
-
-	// tools/list response includes the registered echo tool.
-	if !strings.Contains(lines[1], `"name":"echo"`) {
-		t.Errorf("tools/list response missing echo: %s", lines[1])
-	}
-
-	// tools/call echo returns the input message.
-	if !strings.Contains(lines[2], `hello`) {
-		t.Errorf("tools/call echo did not echo hello: %s", lines[2])
-	}
-	if strings.Contains(lines[2], `"isError":true`) {
-		t.Errorf("tools/call echo unexpectedly flagged isError: %s", lines[2])
-	}
-
-	// Unknown tool returns a JSON-RPC error (method not found).
-	if !strings.Contains(lines[3], `"error"`) {
-		t.Errorf("unknown tool call did not return JSON-RPC error: %s", lines[3])
-	}
-	if !strings.Contains(lines[3], `unknown tool`) {
-		t.Errorf("unknown tool error missing expected message: %s", lines[3])
-	}
-}
-
-// initializeResponse drives one initialize request through a server that
-// register prepares, and returns the raw response line.
-func initializeResponse(t *testing.T, register func(*Server)) string {
+// serveOver runs a server prepared by register over pipes and returns the
+// client-side streams (the server's stdout to read, its stdin to write).
+func serveOver(t *testing.T, register func(*Server)) (io.Reader, io.WriteCloser, func()) {
 	t.Helper()
-	in := bytes.NewBufferString(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}` + "\n")
-	var out bytes.Buffer
-	srv := New("data-toolbox-mcp", "test", transport.NewStdioTransport(in, &out), nil)
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	srv := New("data-toolbox-mcp", "test", transport.NewStdioTransport(inR, outW), nil)
 	if register != nil {
 		register(srv)
 	}
-	if err := srv.Serve(context.Background()); err != nil {
-		t.Fatalf("serve: %v", err)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- srv.Serve(ctx)
+		_ = outW.Close()
+	}()
+	stop := func() {
+		_ = inW.Close()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("Serve: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("Serve did not return after stdin closed")
+		}
+		cancel()
+		_ = outR.Close()
 	}
-	lines := splitLines(out.String())
-	if len(lines) != 1 {
-		t.Fatalf("want 1 response line, got %d:\n%s", len(lines), out.String())
-	}
-	return lines[0]
+	return outR, inW, stop
 }
 
-// The initialize result is where a client picks up the hint it hands its
-// model before any tool list, so what SetInstructions stores has to arrive
-// there verbatim.
-func TestInitializeCarriesTheInstructions(t *testing.T) {
+// open serves a server prepared by register and opens it with nlink-jp/mcp's
+// client, the way a dual-era MCP client does (server-migration §6). Nothing
+// here writes the handshake by hand.
+func open(t *testing.T, register func(*Server)) *client.Client {
+	t.Helper()
+	out, in, stop := serveOver(t, register)
+	conn, err := client.NewLineConn(out, in, func() { _ = in.Close() }, client.LineOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cl, err := client.Open(ctx, conn, client.Options{Client: mcp.Implementation{Name: "test", Version: "0"}})
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { _ = cl.Close(); stop() })
+	return cl
+}
+
+func callTool(t *testing.T, cl *client.Client, tool string, args any, meta map[string]any) (*client.ToolResult, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return cl.CallTool(ctx, tool, args, meta)
+}
+
+func blocks(t *testing.T, res *client.ToolResult) []ContentBlock {
+	t.Helper()
+	var out []ContentBlock
+	for _, raw := range res.Content {
+		var b ContentBlock
+		if err := json.Unmarshal(raw, &b); err != nil {
+			t.Fatalf("content block: %v", err)
+		}
+		out = append(out, b)
+	}
+	return out
+}
+
+var objSchema = json.RawMessage(`{"type":"object","properties":{"msg":{"type":"string"}}}`)
+
+// The registration API end to end: the listing, a value marshalled into one
+// text block, an error as an isError result, and a RawResult's blocks
+// verbatim.
+func TestToolsOverTheProtocol(t *testing.T) {
+	cl := open(t, func(s *Server) {
+		s.RegisterTool(Tool{Name: "echo", Description: "Echo the input msg", InputSchema: objSchema},
+			func(ctx context.Context, args json.RawMessage) (any, error) {
+				var in struct {
+					Msg string `json:"msg"`
+				}
+				_ = json.Unmarshal(args, &in)
+				return map[string]string{"echoed": in.Msg}, nil
+			})
+		s.RegisterTool(Tool{Name: "coded", InputSchema: objSchema},
+			func(ctx context.Context, args json.RawMessage) (any, error) {
+				return nil, toolerr.New(toolerr.CodeInvalidArguments, "nope")
+			})
+		s.RegisterTool(Tool{Name: "plain", InputSchema: objSchema},
+			func(ctx context.Context, args json.RawMessage) (any, error) {
+				return nil, errors.New("plain failure")
+			})
+		s.RegisterTool(Tool{Name: "rich", InputSchema: objSchema},
+			func(ctx context.Context, args json.RawMessage) (any, error) {
+				return RawResult{Content: []ContentBlock{
+					{Type: "text", Text: "a picture"},
+					{Type: "image", Data: "aGk=", MimeType: "image/png"},
+				}}, nil
+			})
+	})
+	if cl.Server().Name != "data-toolbox-mcp" {
+		t.Errorf("serverInfo.name = %q", cl.Server().Name)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	list, err := cl.ListTools(ctx)
+	if err != nil || len(list.Tools) != 4 || list.Tools[0].Name != "echo" {
+		t.Fatalf("tools/list = %+v, %v", list, err)
+	}
+
+	res, err := callTool(t, cl, "echo", map[string]string{"msg": "hello"}, nil)
+	if err != nil || res.IsError {
+		t.Fatalf("echo: %+v, %v", res, err)
+	}
+	if b := blocks(t, res); len(b) != 1 || b[0].Text != `{"echoed":"hello"}` {
+		t.Errorf("echo blocks = %+v", b)
+	}
+
+	res, _ = callTool(t, cl, "coded", nil, nil)
+	if b := blocks(t, res); !res.IsError || len(b) != 1 || !strings.Contains(b[0].Text, `"code":"invalid_arguments"`) {
+		t.Errorf("a toolerr is not a structured isError result: %+v", b)
+	}
+	res, _ = callTool(t, cl, "plain", nil, nil)
+	if b := blocks(t, res); !res.IsError || b[0].Text != "plain failure" {
+		t.Errorf("a plain error is not its text: %+v", b)
+	}
+	res, _ = callTool(t, cl, "rich", nil, nil)
+	if b := blocks(t, res); len(b) != 2 || b[1].Type != "image" || b[1].Data != "aGk=" || b[1].MimeType != "image/png" {
+		t.Errorf("RawResult blocks were not kept: %+v", b)
+	}
+}
+
+// An unknown tool never reaches a handler: the protocol layer refuses it with
+// -32602 (server-migration §4).
+func TestUnknownToolIsAProtocolError(t *testing.T) {
+	_, err := callTool(t, open(t, nil), "missing", nil, nil)
+	var e *mcp.Error
+	if !errors.As(err, &e) || e.Code != -32602 {
+		t.Errorf("err = %v, want -32602", err)
+	}
+}
+
+// The request's _meta — the work directory above all — reaches the handler
+// through RequestMeta (ADR-0008 §2), in either era.
+func TestRequestMetaReachesTheHandler(t *testing.T) {
+	got := make(chan string, 1)
+	cl := open(t, func(s *Server) {
+		s.RegisterTool(Tool{Name: "where", InputSchema: objSchema}, func(ctx context.Context, args json.RawMessage) (any, error) {
+			var dir string
+			_ = json.Unmarshal(RequestMeta(ctx)["jp.nlink/work_dir"], &dir)
+			got <- dir
+			return "ok", nil
+		})
+	})
+	if _, err := callTool(t, cl, "where", nil, map[string]any{"jp.nlink/work_dir": "/session/work"}); err != nil {
+		t.Fatal(err)
+	}
+	if dir := <-got; dir != "/session/work" {
+		t.Errorf("RequestMeta work_dir = %q", dir)
+	}
+}
+
+// What SetInstructions stores is what a client picks up when it opens the
+// server; none set means none advertised.
+func TestInstructions(t *testing.T) {
 	const hint = "call describe_runtime first"
-	line := initializeResponse(t, func(s *Server) { s.SetInstructions(hint) })
-	var resp struct {
-		Result struct {
-			Instructions string `json:"instructions"`
-		} `json:"result"`
+	if got := open(t, func(s *Server) { s.SetInstructions(hint) }).Instructions(); got != hint {
+		t.Errorf("instructions = %q, want %q", got, hint)
 	}
-	if err := json.Unmarshal([]byte(line), &resp); err != nil {
-		t.Fatalf("initialize response is not JSON: %v\n%s", err, line)
-	}
-	if resp.Result.Instructions != hint {
-		t.Errorf("instructions = %q, want %q", resp.Result.Instructions, hint)
+	if got := open(t, nil).Instructions(); got != "" {
+		t.Errorf("instructions %q although none were set", got)
 	}
 }
 
-// A server that sets no instructions must not advertise an empty string: the
-// field is optional in MCP, and an empty hint is noise in the model's context.
-func TestInitializeOmitsInstructionsWhenNoneAreSet(t *testing.T) {
-	line := initializeResponse(t, nil)
-	var resp struct {
-		Result map[string]json.RawMessage `json:"result"`
+// ADR-030 §7: the server against the three probe clients — legacy only,
+// dual-era, modern only — with the outcomes the specification's
+// compatibility matrix gives for a dual-era server.
+func TestAgainstTheProbeClients(t *testing.T) {
+	for _, kind := range []probe.ClientKind{probe.ClientLegacyOnly, probe.ClientDual, probe.ClientModernOnly} {
+		out, in, stop := serveOver(t, func(s *Server) {
+			s.RegisterTool(Tool{Name: "echo", InputSchema: objSchema},
+				func(context.Context, json.RawMessage) (any, error) { return "ok", nil })
+		})
+		r := probe.Run(context.Background(), kind, out, in, probe.ClientOptions{StepTimeout: 2 * time.Second})
+		stop()
+		if want := probe.Expect(kind, probe.ServerDual); r.Outcome != want || len(r.Violations) != 0 || len(r.Warnings) != 0 {
+			t.Errorf("%v probe client: outcome %s (want %s), violations %v, warnings %v, error %s",
+				kind, r.Outcome, want, r.Violations, r.Warnings, r.Error)
+		}
 	}
-	if err := json.Unmarshal([]byte(line), &resp); err != nil {
-		t.Fatalf("initialize response is not JSON: %v\n%s", err, line)
-	}
-	if resp.Result == nil {
-		t.Fatalf("initialize response has no result: %s", line)
-	}
-	if raw, present := resp.Result["instructions"]; present {
-		t.Errorf("initialize result carries instructions %s although none were set", raw)
-	}
-}
-
-// TestParseError checks that malformed JSON gets a parse-error response with id=null.
-func TestParseError(t *testing.T) {
-	in := bytes.NewBufferString("not-json\n")
-	var out bytes.Buffer
-	tr := transport.NewStdioTransport(in, &out)
-	srv := New("data-toolbox-mcp", "test", tr, slog.New(slog.NewTextHandler(io.Discard, nil)))
-
-	if err := srv.Serve(context.Background()); err != nil {
-		t.Fatalf("serve: %v", err)
-	}
-
-	if !strings.Contains(out.String(), `"code":-32700`) {
-		t.Errorf("expected parse-error code -32700; got: %s", out.String())
-	}
-	if !strings.Contains(out.String(), `"id":null`) {
-		t.Errorf("expected id:null on parse error; got: %s", out.String())
-	}
-}
-
-func splitLines(s string) []string {
-	s = strings.TrimRight(s, "\n")
-	if s == "" {
-		return nil
-	}
-	return strings.Split(s, "\n")
 }
