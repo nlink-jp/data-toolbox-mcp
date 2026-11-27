@@ -30,11 +30,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     -32700); a batch gets -32600;
   - a failed write to stdout stops the server (it was logged and reading went
     on);
+  - a panic in a tool is answered -32603 and the server goes on;
   - up to 256 calls wait behind a running one; more are refused with -32603
     "server busy";
   - `notifications/cancelled` now cancels the call — an `execute_code` or a
-    load stops as at its time limit;
-  - SIGINT and SIGTERM end the server at once, even while it waits for input.
+    load stops as at its time limit, inside the container too (see Fixed);
+    creating and removing a container finish apart from the cancellation;
+  - SIGINT and SIGTERM end the server even while it waits for input: the
+    running call is cancelled and the server exits within the module's
+    shutdown grace (5 s).
 
   Requests piped in are still all answered before the server exits at end of
   input.
@@ -51,6 +55,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An argument a tool does not declare — a misspelt `work_dir`, say — was
   dropped silently, and a declared one spelt in another case was taken; every
   tool now refuses both by name (organization ADR-021 §4).
+- The `load_data`, `query_data` and `execute_code` input schemas lacked
+  `additionalProperties: false`; all nine are closed now (ADR-021 §10).
+- A timed-out `execute_code` kept running inside its container: killing the
+  `podman exec` client leaves the command going (measured). The command is now
+  killed inside the container as well, at a time limit or a cancellation.
+- A cancellation could kill `podman run` or `podman rm` half-way and leave a
+  container nothing recorded; creating and removing now finish.
 
 - README links to shell-agent-v2 pointed into the util-series umbrella,
   which no longer holds it since its archiving; they now go to the archived
