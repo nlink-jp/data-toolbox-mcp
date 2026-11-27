@@ -3,10 +3,10 @@ package cmd
 import (
 	"context"
 	"errors"
-	"io"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"

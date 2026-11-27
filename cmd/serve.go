@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -30,6 +31,14 @@ var serveCmd = &cobra.Command{
 	RunE:  runServe,
 }
 
+// notifyContext is signal.NotifyContext, and serveStdin and serveStdout the
+// process's streams; tests stand in for them.
+var (
+	notifyContext           = signal.NotifyContext
+	serveStdin    io.Reader = os.Stdin
+	serveStdout   io.Writer = os.Stdout
+)
+
 func runServe(cmd *cobra.Command, args []string) error {
 	cfg, err := resolveConfig(configPath)
 	if err != nil {
@@ -45,9 +54,9 @@ func runServe(cmd *cobra.Command, args []string) error {
 	}
 
 	mgr := newWorkspaceManager(cfg)
-	srv := newServer(transport.NewStdioTransport(os.Stdin, os.Stdout), logger, mgr, cfg)
+	srv := newServer(transport.NewStdioTransport(serveStdin, serveStdout), logger, mgr, cfg)
 
-	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	ctx, cancel := notifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
 	defer func() {
