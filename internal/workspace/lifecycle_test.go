@@ -110,3 +110,54 @@ func (f *findRunner) Run(ctx context.Context, name string, args ...string) ([]by
 	}
 	return f.ctxRunner.Run(ctx, name, args...)
 }
+
+// killRunner answers podman exec: the first exec waits for its ctx; later
+// ones are recorded with the state of their ctx.
+type killRunner struct {
+	mu    sync.Mutex
+	execs [][]string
+	live  []bool
+}
+
+func (k *killRunner) Run(ctx context.Context, _ string, args ...string) ([]byte, []byte, int, error) {
+	k.mu.Lock()
+	first := len(k.execs) == 0
+	k.execs = append(k.execs, args)
+	k.live = append(k.live, ctx.Err() == nil)
+	k.mu.Unlock()
+	if first {
+		<-ctx.Done()
+		return nil, nil, -1, ctx.Err()
+	}
+	return nil, nil, 0, nil
+}
+
+// When an exec's ctx ends first, Exec follows with a kill inside the
+// container, on a ctx of its own, matching the exec's command line.
+func TestAnExecWhoseCtxEndsIsKilledInTheContainer(t *testing.T) {
+	k := &killRunner{}
+	pc := &PodmanClient{binary: "podman", runner: k}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	_, _ = pc.Exec(ctx, ExecOpts{ContainerID: "c1", Cmd: []string{"python", "/work/_code/exec-ab12.py"}})
+	if len(k.execs) != 2 {
+		t.Fatalf("podman calls = %v, want the exec and a kill", k.execs)
+	}
+	kill := k.execs[1]
+	if kill[0] != "exec" || kill[1] != "c1" || kill[2] != "sh" || kill[len(kill)-1] != "python /work/_code/exec-ab12.py" {
+		t.Errorf("kill = %q", kill)
+	}
+	if !k.live[1] {
+		t.Error("the kill ran on the exec's ended ctx")
+	}
+}
+
+// An exec that finishes on its own is not followed by a kill.
+func TestAFinishedExecIsNotKilled(t *testing.T) {
+	k := &killRunner{execs: [][]string{{"warm"}}, live: []bool{true}}
+	pc := &PodmanClient{binary: "podman", runner: k}
+	_, _ = pc.Exec(context.Background(), ExecOpts{ContainerID: "c1", Cmd: []string{"python", "x.py"}})
+	if len(k.execs) != 2 {
+		t.Fatalf("podman calls = %v, want the exec alone", k.execs[1:])
+	}
+}

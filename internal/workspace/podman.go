@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // Label is the Podman container label used to tag every container created by
@@ -122,13 +123,49 @@ type ExecResult struct {
 // (typical for Python script runs where exit != 0 is just a script failure).
 // A returned error indicates podman itself failed (binary missing, container
 // gone, etc.).
+//
+// When ctx ends first (a timeout, a cancelled call, the server's end), killing
+// the podman client leaves the command running inside the container, so Exec
+// then kills it there too (killInContainer).
 func (c *PodmanClient) Exec(ctx context.Context, opts ExecOpts) (*ExecResult, error) {
 	args := append([]string{"exec", opts.ContainerID}, opts.Cmd...)
 	stdout, stderr, code, err := c.runner.Run(ctx, c.binary, args...)
+	if ctx.Err() != nil {
+		c.killInContainer(ctx, opts)
+	}
 	if err != nil && code == -1 {
 		return nil, fmt.Errorf("podman exec failed to start: %w", err)
 	}
 	return &ExecResult{Stdout: stdout, Stderr: stderr, ExitCode: code}, nil
+}
+
+// killScript kills, inside the container, every process whose command line
+// begins with $0 (the exec's own command line). It reads /proc with the shell
+// and tr alone, which every image has; the runtime image has no ps or pkill.
+// Its own command line begins with "sh", so it never matches itself.
+const killScript = `for p in /proc/[0-9]*; do
+  c=$(tr '\000' ' ' < "$p/cmdline" 2>/dev/null) || continue
+  case "$c" in "$0 "*) kill -KILL "${p#/proc/}" 2>/dev/null ;; esac
+done`
+
+// killTimeout bounds the kill that follows an exec whose ctx ended.
+const killTimeout = 30 * time.Second
+
+// killInContainer ends what opts.Cmd started inside the container, after
+// ctx ended. Measured with podman 5 on macOS: SIGKILL to the `podman exec`
+// client leaves the command running in the container, so a timed-out or
+// cancelled execute_code kept its Python going. The command line carries a
+// script name random per call, so the match finds that call's process and no
+// other; a process the code itself started under another command line is not
+// followed. It runs apart from ctx, which has already ended.
+func (c *PodmanClient) killInContainer(ctx context.Context, opts ExecOpts) {
+	if len(opts.Cmd) == 0 {
+		return
+	}
+	kctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), killTimeout)
+	defer cancel()
+	_, _, _, _ = c.runner.Run(kctx, c.binary, "exec", opts.ContainerID,
+		"sh", "-c", killScript, strings.Join(opts.Cmd, " "))
 }
 
 // exactName is the `podman ps --filter` that matches one container name and
