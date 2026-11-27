@@ -107,7 +107,15 @@ func (m *Manager) Ensure(ctx context.Context, workDir, id string) (*Workspace, e
 		return nil, err
 	}
 	if containerID == "" {
-		containerID, err = m.podman.Run(ctx, RunOpts{
+		// A call already cancelled creates nothing; one cancelled while the
+		// container is being created lets the creation finish and records it
+		// below, so Cleanup stops it (see lifecycle).
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		lctx, cancel := lifecycle(ctx)
+		defer cancel()
+		containerID, err = m.podman.Run(lctx, RunOpts{
 			Image:       m.cfg.Container.Image,
 			Name:        w.ContainerName,
 			WorkspaceID: id,
@@ -219,11 +227,27 @@ func (m *Manager) Release(ctx context.Context, workDir, id string) error {
 		return nil
 	}
 
-	if err := m.podman.Stop(ctx, w.ContainerID); err != nil {
+	lctx, cancel := lifecycle(ctx)
+	defer cancel()
+	if err := m.podman.Stop(lctx, w.ContainerID); err != nil {
 		// Continue to rm even if stop failed (container may already be stopped).
 		_ = err
 	}
-	return m.podman.Remove(ctx, w.ContainerID)
+	return m.podman.Remove(lctx, w.ContainerID)
+}
+
+// lifecycleTimeout bounds one container creation, stop or removal.
+const lifecycleTimeout = 5 * time.Minute
+
+// lifecycle is the context a container's creation, stop or removal runs
+// under: the call's values without its cancellation, bounded by
+// lifecycleTimeout. These steps change what exists, and podman killed half-way
+// leaves a state no one recorded — a container created but never remembered,
+// which Cleanup then never stops, or one half removed. Since the module began
+// cancelling calls (notifications/cancelled, the server's end; ADR-0013), a
+// cancellation reaches them; it now waits for the step to finish instead.
+func lifecycle(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), lifecycleTimeout)
 }
 
 // Exec runs cmd inside the container backing w, with an optional per-call
@@ -423,14 +447,17 @@ func (m *Manager) Delete(ctx context.Context, workDir, id string) error {
 	if err != nil {
 		return err
 	}
+	// Drop the cached handle first: it names the container being removed, and
+	// a removal that fails half-way must not leave Ensure answering with it;
+	// the next Ensure finds whatever remains by name.
+	m.forget(workDir, id)
 	if containerID != "" {
-		if err := m.podman.Remove(ctx, containerID); err != nil {
+		lctx, cancel := lifecycle(ctx)
+		defer cancel()
+		if err := m.podman.Remove(lctx, containerID); err != nil {
 			return fmt.Errorf("remove container: %w", err)
 		}
 	}
-
-	// Drop the cached handle: it names the container that was just removed.
-	m.forget(workDir, id)
 
 	// Wipe disk state.
 	if err := os.RemoveAll(cleaned); err != nil {
