@@ -10,8 +10,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
+	"os"
 
 	"github.com/nlink-jp/mcp"
 	mcpsrv "github.com/nlink-jp/mcp/server"
@@ -46,7 +46,9 @@ type Server struct {
 // New creates a server bound to the given transport.
 func New(name, version string, t *transport.StdioTransport, logger *slog.Logger) *Server {
 	if logger == nil {
-		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+		// Warnings and above to stderr, as every migrated server logs them
+		// (server-migration §2); stdout belongs to the protocol.
+		logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	}
 	return &Server{
 		name:      name,

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -273,5 +274,28 @@ func TestCallsSentSideBySideAllWait(t *testing.T) {
 		if err := <-errs; err != nil {
 			t.Errorf("call refused: %v", err)
 		}
+	}
+}
+
+type brokenStdin struct{}
+
+func (brokenStdin) Read([]byte) (int, error) { return 0, errors.New("broken stdin") }
+
+// Without a logger of its own, the server writes the protocol layer's
+// warnings to stderr (it used to discard them).
+func TestTheDefaultLoggerWritesWarningsToStderr(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := os.Stderr
+	os.Stderr = w
+	srv := New("data-toolbox-mcp", "test", transport.NewStdioTransport(brokenStdin{}, io.Discard), nil)
+	os.Stderr = orig
+	_ = srv.Serve(context.Background())
+	_ = w.Close()
+	got, _ := io.ReadAll(r)
+	if !strings.Contains(string(got), "reading stdin failed") {
+		t.Fatalf("stderr = %q, want the protocol layer's warning", got)
 	}
 }
