@@ -31,7 +31,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     of a protocol error.
   - A work directory named only in the request's `_meta`
     (`jp.nlink/work_dir`, organization ADR-021 §2) is used when the
-    `work_dir` argument is left out, as before (mcptool v0.1.4).
+    `work_dir` argument is left out, and with neither the answer is
+    `work_dir_required`, as before (mcptool v0.1.5).
+  - A second Ctrl+C now ends the process during `stop_on_exit`'s container
+    cleanup after the first; it used to wait for the cleanup. The containers
+    are found again on the next start.
 
 ## [0.9.0] - 2026-11-28
 

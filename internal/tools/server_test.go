@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -110,6 +109,7 @@ func TestEmptyValuesAreRefusedByName(t *testing.T) {
 		{"load_from_work", `{` + w + `,"workspace_id":"w","file_path":"x.csv","table_name":""}`, "table_name"},
 		{"query_data", `{` + w + `,"workspace_id":"","sql":"select 1"}`, "workspace_id"},
 		{"query_data", `{` + w + `,"workspace_id":"w","sql":"  "}`, "sql"},
+		{"execute_code", `{` + w + `,"workspace_id":"","language":"python","code":"print(1)"}`, "workspace_id"},
 		{"execute_code", `{` + w + `,"workspace_id":"w","language":"python","code":""}`, "code"},
 		{"describe_workspace", `{` + w + `,"workspace_id":""}`, "workspace_id"},
 		{"delete_workspace", `{` + w + `,"workspace_id":""}`, "workspace_id"},
@@ -142,7 +142,8 @@ func TestNoArgumentsInEverySpelling(t *testing.T) {
 
 // ADR-021 §2: a runtime names the work directory in _meta and the model may
 // leave the argument out, though the schema requires it (§3). The call runs
-// in that directory; with neither, it is missing_argument (mcptool v0.1.4).
+// in that directory; with neither, it is §4's work_dir_required (mcptool
+// v0.1.5).
 func TestAWorkDirInMetaAloneIsUsed(t *testing.T) {
 	cl := tooltest.Open(t, newTestServer)
 	wd, err := filepath.EvalSymlinks(t.TempDir())
@@ -161,17 +162,87 @@ func TestAWorkDirInMetaAloneIsUsed(t *testing.T) {
 	if e, ok := tooltest.ToolError(res); ok {
 		t.Fatalf("a work_dir given in _meta alone was refused: %+v", e)
 	}
-	if e := toolErr(t, cl, "list_workspaces", `{}`); e.Code != mcptool.CodeMissingArgument || e.Details["argument"] != "work_dir" {
-		t.Errorf("no work_dir at all: %+v", e)
+	if e := toolErr(t, cl, "list_workspaces", `{}`); e.Code != toolerr.CodeWorkDirRequired {
+		t.Errorf("no work_dir at all: %+v, want %s", e, toolerr.CodeWorkDirRequired)
 	}
 }
 
-// work_dir_required carries this server's sentence: why the directory must be
-// one the caller can read back.
+// work_dir_required carries this server's sentence, word for word as before
+// the migration: why the directory must be one the caller can read back.
 func TestWorkDirRequiredSaysWhy(t *testing.T) {
 	_, err := resolveWorkDir(context.Background(), "")
+	want := "work_dir is required: pass the absolute path of a directory you can read back " +
+		"(your session or working directory). Results come back as paths, and a path you cannot open is worth nothing."
 	var e *mcptool.Error
-	if !errors.As(err, &e) || e.Code != toolerr.CodeWorkDirRequired || !strings.Contains(e.Message, requiredHint) {
-		t.Errorf("err = %v, want %s carrying %q", err, toolerr.CodeWorkDirRequired, requiredHint)
+	if !errors.As(err, &e) || e.Code != toolerr.CodeWorkDirRequired || e.Message != want {
+		t.Errorf("err = %v\nwant %s: %s", err, toolerr.CodeWorkDirRequired, want)
+	}
+}
+
+// Every tool that takes work_dir answers work_dir_required when neither the
+// argument nor _meta names one: each resolves it, none reads the field.
+func TestEveryToolAnswersWorkDirRequired(t *testing.T) {
+	cl := tooltest.Open(t, newTestServer)
+	csv := filepath.Join(t.TempDir(), "x.csv") // load_data reads its file before the work directory
+	if err := os.WriteFile(csv, []byte("a\n1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for tool, args := range map[string]string{
+		"load_data":          `{"workspace_id":"w","file_path":"` + csv + `","table_name":"t"}`,
+		"query_data":         `{"workspace_id":"w","sql":"select 1"}`,
+		"execute_code":       `{"workspace_id":"w","language":"python","code":"print(1)"}`,
+		"list_workspaces":    `{}`,
+		"delete_workspace":   `{"workspace_id":"w"}`,
+		"attach_files":       `{"workspace_id":"w","paths":["a.png"]}`,
+		"load_from_work":     `{"workspace_id":"w","file_path":"/work/x.csv","table_name":"t"}`,
+		"describe_workspace": `{"workspace_id":"w"}`,
+	} {
+		if e := toolErr(t, cl, tool, args); e.Code != toolerr.CodeWorkDirRequired {
+			t.Errorf("%s: %s %s, want %s", tool, e.Code, e.Message, toolerr.CodeWorkDirRequired)
+		}
+	}
+}
+
+// A work directory named in _meta is used exactly as one passed as the
+// argument, for the tools that answer without a container.
+func TestMetaAndArgumentGiveTheSameAnswer(t *testing.T) {
+	cl := tooltest.Open(t, newTestServer)
+	wd, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(wd, "wsA", "work"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wd, "wsA", "work", "a.txt"), []byte("hi"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	answer := func(tool, args string, meta map[string]any) string {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		res, err := cl.CallTool(ctx, tool, json.RawMessage(args), meta)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := json.Marshal(res)
+		return string(b)
+	}
+	w := `"work_dir":"` + wd + `"`
+	for tool, rest := range map[string]string{
+		"list_workspaces":    ``,
+		"describe_workspace": `"workspace_id":"nope"`,
+		"delete_workspace":   `"workspace_id":"nope","dry_run":true`,
+		"attach_files":       `"workspace_id":"wsA","paths":["a.txt"]`,
+	} {
+		withArg, withMeta := "{"+w, "{"+rest+"}"
+		if rest != "" {
+			withArg += "," + rest
+		}
+		withArg += "}"
+		a := answer(tool, withArg, nil)
+		m := answer(tool, withMeta, map[string]any{workdir.MetaKey: wd})
+		if a != m {
+			t.Errorf("%s:\nargument: %.300s\n_meta:    %.300s", tool, a, m)
+		}
 	}
 }
