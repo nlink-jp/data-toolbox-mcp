@@ -10,7 +10,8 @@ import (
 // The workspace manager and the job state assume one call at a time, and
 // calls sent side by side must wait rather than be refused: mcptool's
 // defaults (one worker, a queue of 256; pinned in mcptool's own tests). This
-// holds newServer to them — it may set no Workers or QueueDepth of its own.
+// holds newServer to them — it may set no Workers or QueueDepth of its own,
+// in the literal or by a later assignment.
 func TestNewServerKeepsTheOneCallAtATimeDefaults(t *testing.T) {
 	file, err := parser.ParseFile(token.NewFileSet(), "serve.go", nil, 0)
 	if err != nil {
@@ -18,6 +19,13 @@ func TestNewServerKeepsTheOneCallAtATimeDefaults(t *testing.T) {
 	}
 	found := false
 	ast.Inspect(file, func(n ast.Node) bool {
+		if as, ok := n.(*ast.AssignStmt); ok {
+			for _, l := range as.Lhs {
+				if sel, ok := l.(*ast.SelectorExpr); ok && (sel.Sel.Name == "Workers" || sel.Sel.Name == "QueueDepth") {
+					t.Errorf("serve.go assigns .%s; the server assumes mcptool's defaults", sel.Sel.Name)
+				}
+			}
+		}
 		lit, ok := n.(*ast.CompositeLit)
 		if !ok {
 			return true

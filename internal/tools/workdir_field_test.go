@@ -29,6 +29,23 @@ func TestTheWorkDirFieldIsReadOnlyThroughResolveWorkDir(t *testing.T) {
 			t.Fatal(err)
 		}
 		allowed := map[ast.Node]bool{}
+		// The rule below watches args.WorkDir, so every tool's argument struct
+		// is named args: a tool taking it as a or in would slip past.
+		for _, d := range file.Decls {
+			fn, ok := d.(*ast.FuncDecl)
+			if !ok || fn.Type.Params == nil {
+				continue
+			}
+			for _, p := range fn.Type.Params.List {
+				if id, ok := p.Type.(*ast.Ident); ok && strings.HasSuffix(id.Name, "Args") {
+					for _, name := range p.Names {
+						if name.Name != "args" {
+							t.Errorf("%s: %s takes its %s as %q; name it args", fset.Position(name.Pos()), fn.Name.Name, id.Name, name.Name)
+						}
+					}
+				}
+			}
+		}
 		ast.Inspect(file, func(n ast.Node) bool {
 			if call, ok := n.(*ast.CallExpr); ok {
 				if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "resolveWorkDir" && len(call.Args) == 2 {
@@ -54,7 +71,8 @@ func TestTheWorkDirFieldIsReadOnlyThroughResolveWorkDir(t *testing.T) {
 			return true
 		})
 	}
-	if resolved == 0 {
-		t.Fatal("no args.WorkDir passed to resolveWorkDir; the test is watching nothing")
+	// One per tool that takes work_dir: every tool but describe_runtime.
+	if want := len(registeredTools(t)) - 1; resolved != want {
+		t.Errorf("args.WorkDir is passed to resolveWorkDir %d times, want %d (one per tool taking work_dir)", resolved, want)
 	}
 }
