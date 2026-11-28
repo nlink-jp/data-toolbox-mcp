@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/nlink-jp/mcptool"
+
 	"github.com/nlink-jp/data-toolbox-mcp/internal/toolerr"
 )
 
@@ -68,7 +70,7 @@ func TestResolveInputFollowsSymlinksWhenChecking(t *testing.T) {
 
 func TestResolveInputRejectsMissingPath(t *testing.T) {
 	_, err := ResolveInput(filepath.Join(t.TempDir(), "absent.csv"))
-	if !errors.Is(err, toolerr.New(toolerr.CodeInvalidArguments, "")) {
+	if !errors.Is(err, mcptool.NewError(toolerr.CodeInvalidArguments, "")) {
 		t.Errorf("err = %v, want invalid_arguments", err)
 	}
 }

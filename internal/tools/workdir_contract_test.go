@@ -2,25 +2,17 @@ package tools
 
 import (
 	"encoding/json"
-	"io"
 	"regexp"
 	"strings"
 	"testing"
 
-	"github.com/nlink-jp/data-toolbox-mcp/internal/config"
-	"github.com/nlink-jp/data-toolbox-mcp/internal/mcpserver"
-	"github.com/nlink-jp/data-toolbox-mcp/internal/transport"
-	"github.com/nlink-jp/data-toolbox-mcp/internal/workspace"
+	"github.com/nlink-jp/mcptool"
 )
 
 // registeredTools is what tools/list shows the model.
-func registeredTools(t *testing.T) []mcpserver.Tool {
+func registeredTools(t *testing.T) []mcptool.Tool {
 	t.Helper()
-	srv := mcpserver.New("data-toolbox-mcp", "test",
-		transport.NewStdioTransport(strings.NewReader(""), io.Discard), nil)
-	cfg := config.Default()
-	Register(srv, workspace.NewManager(cfg, workspace.NewPodmanClient(), WorkspaceCheck), cfg)
-	tools := srv.Tools()
+	tools := newTestServer(t).Tools()
 	// The floor under every per-tool loop: with no tools registered, each
 	// contract would pass without having examined anything.
 	if len(tools) == 0 {

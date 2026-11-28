@@ -2,15 +2,15 @@ package tools
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/nlink-jp/mcptool"
+
 	"github.com/nlink-jp/data-toolbox-mcp/internal/config"
-	"github.com/nlink-jp/data-toolbox-mcp/internal/mcpserver"
 	"github.com/nlink-jp/data-toolbox-mcp/internal/toolerr"
 )
 
@@ -21,12 +21,8 @@ type attachInput struct {
 	paths []string
 }
 
-func (a attachInput) rawArgs() json.RawMessage {
-	b, _ := json.Marshal(map[string]any{
-		"work_dir": a.work, "workspace_id": a.wsID,
-		"paths": a.paths,
-	})
-	return b
+func (a attachInput) args() attachFilesArgs {
+	return attachFilesArgs{WorkDir: a.work, WorkspaceID: a.wsID, Paths: a.paths}
 }
 
 // setupAttachWorkspace creates a temp workspace with files placed in work/.
@@ -74,21 +70,18 @@ func TestAttachFiles_DispatchesByExtension(t *testing.T) {
 		"out.svg":  []byte("<svg/>"),
 	})
 
-	res, err := AttachFiles(context.Background(), nil, cfg, attachInput{
+	res, err := attachBlocks(context.Background(), cfg, attachInput{
 		work:  work,
 		wsID:  "wsA",
 		paths: []string{"plot.png", "data.csv", "blob.bin", "notes.md", "out.svg"},
-	}.rawArgs())
+	}.args())
 	if err != nil {
 		t.Fatalf("AttachFiles: %v", err)
 	}
 
-	raw, ok := res.(mcpserver.RawResult)
-	if !ok {
-		t.Fatalf("expected RawResult, got %T", res)
-	}
+	raw := res
 	// 1 summary text + 5 file blocks.
-	if got, want := len(raw.Content), 6; got != want {
+	if got, want := len(raw), 6; got != want {
 		t.Fatalf("got %d content blocks, want %d", got, want)
 	}
 
@@ -104,7 +97,7 @@ func TestAttachFiles_DispatchesByExtension(t *testing.T) {
 		{"image", "image/svg+xml"},
 	}
 	for i, want := range wantKinds {
-		got := raw.Content[i+1]
+		got := raw[i+1]
 		if got.Type != want.typ {
 			t.Errorf("block[%d] type = %q, want %q", i, got.Type, want.typ)
 		}
@@ -114,7 +107,7 @@ func TestAttachFiles_DispatchesByExtension(t *testing.T) {
 	}
 
 	// Block 3 is the metadata-only blob; it should mention "size: ..." and "sha256:".
-	meta := raw.Content[3].Text
+	meta := raw[3].Text
 	if !strings.Contains(meta, "size:") || !strings.Contains(meta, "sha256:") {
 		t.Errorf("metadata block missing size/sha256: %q", meta)
 	}
@@ -129,32 +122,32 @@ func TestAttachFiles_RejectsPathTraversal(t *testing.T) {
 		"../escape",           // relative escape
 	}
 	for _, p := range cases {
-		_, err := AttachFiles(context.Background(), nil, cfg, attachInput{
+		_, err := attachBlocks(context.Background(), cfg, attachInput{
 			work:  work,
 			wsID:  "wsA",
 			paths: []string{p},
-		}.rawArgs())
+		}.args())
 		// /etc/passwd: rejected at resolveWorkPath → still returns RawResult with rejected note
 		// (We don't error the whole call; per-file rejection lives inside the result.)
 		_ = err
 	}
 
 	// Verify a known-bad path is recorded as rejected/missing in the result.
-	res, err := AttachFiles(context.Background(), nil, cfg, attachInput{
+	res, err := attachBlocks(context.Background(), cfg, attachInput{
 		work:  work,
 		wsID:  "wsA",
 		paths: []string{"/etc/passwd"},
-	}.rawArgs())
+	}.args())
 	if err != nil {
 		t.Fatalf("AttachFiles: %v", err)
 	}
-	raw := res.(mcpserver.RawResult)
-	if got := len(raw.Content); got != 2 {
+	raw := res
+	if got := len(raw); got != 2 {
 		t.Fatalf("want 2 blocks (summary + rejected), got %d", got)
 	}
-	if !strings.Contains(raw.Content[1].Text, "rejected") &&
-		!strings.Contains(raw.Content[1].Text, "outside /work") {
-		t.Errorf("expected rejection message, got: %q", raw.Content[1].Text)
+	if !strings.Contains(raw[1].Text, "rejected") &&
+		!strings.Contains(raw[1].Text, "outside /work") {
+		t.Errorf("expected rejection message, got: %q", raw[1].Text)
 	}
 }
 
@@ -165,17 +158,17 @@ func TestAttachFiles_OversizePerFileDowngrades(t *testing.T) {
 	cfg, work := setupAttachWorkspace(t, map[string][]byte{"big.png": bigPNG})
 	cfg.Attach.MaxSingleSizeBytes = 1024
 
-	res, err := AttachFiles(context.Background(), nil, cfg, attachInput{
+	res, err := attachBlocks(context.Background(), cfg, attachInput{
 		work:  work,
 		wsID:  "wsA",
 		paths: []string{"big.png"},
-	}.rawArgs())
+	}.args())
 	if err != nil {
 		t.Fatalf("AttachFiles: %v", err)
 	}
-	raw := res.(mcpserver.RawResult)
+	raw := res
 	// Summary + 1 metadata block; no image content.
-	for _, c := range raw.Content {
+	for _, c := range raw {
 		if c.Type == "image" {
 			t.Errorf("oversized image should have been downgraded; got image block %q",
 				c.MimeType)
@@ -195,17 +188,17 @@ func TestAttachFiles_CumulativeBudgetDowngrades(t *testing.T) {
 	})
 	cfg.Attach.MaxTotalSizeBytes = 4000 // less than two * 3000
 
-	res, err := AttachFiles(context.Background(), nil, cfg, attachInput{
+	res, err := attachBlocks(context.Background(), cfg, attachInput{
 		work:  work,
 		wsID:  "wsA",
 		paths: []string{"a.png", "b.png"},
-	}.rawArgs())
+	}.args())
 	if err != nil {
 		t.Fatalf("AttachFiles: %v", err)
 	}
-	raw := res.(mcpserver.RawResult)
+	raw := res
 	imageCount := 0
-	for _, c := range raw.Content {
+	for _, c := range raw {
 		if c.Type == "image" {
 			imageCount++
 		}
@@ -220,43 +213,27 @@ func TestAttachFiles_RejectsBadArgs(t *testing.T) {
 
 	cases := []struct {
 		name string
-		args map[string]any
+		args attachFilesArgs
 		code string
+		arg  string // details.argument; "" when the code names none
 	}{
-		{
-			name: "empty workspace_id",
-			args: map[string]any{"work_dir": work, "workspace_id": "", "paths": []string{"x.png"}},
-			code: toolerr.CodeMissingArgument,
-		},
-		{
-			name: "invalid workspace_id",
-			args: map[string]any{"work_dir": work, "workspace_id": "../bad", "paths": []string{"x.png"}},
-			code: toolerr.CodeInvalidWorkspaceID,
-		},
-		{
-			name: "empty paths",
-			args: map[string]any{"work_dir": work, "workspace_id": "wsA", "paths": []string{}},
-			code: toolerr.CodeMissingArgument,
-		},
-		{
-			name: "too many paths",
-			args: map[string]any{"work_dir": work, "workspace_id": "wsA", "paths": tooManyPaths(17)},
-			code: toolerr.CodeInvalidArguments,
-		},
+		{"empty workspace_id", attachFilesArgs{WorkDir: work, WorkspaceID: "", Paths: []string{"x.png"}}, toolerr.CodeInvalidArguments, "workspace_id"},
+		{"invalid workspace_id", attachFilesArgs{WorkDir: work, WorkspaceID: "../bad", Paths: []string{"x.png"}}, toolerr.CodeInvalidWorkspaceID, ""},
+		{"empty paths", attachFilesArgs{WorkDir: work, WorkspaceID: "wsA", Paths: []string{}}, toolerr.CodeInvalidArguments, "paths"},
+		{"too many paths", attachFilesArgs{WorkDir: work, WorkspaceID: "wsA", Paths: tooManyPaths(17)}, toolerr.CodeInvalidArguments, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			body, _ := json.Marshal(c.args)
-			_, err := AttachFiles(context.Background(), nil, cfg, body)
-			if err == nil {
-				t.Fatalf("expected error")
-			}
-			var te *toolerr.Error
+			_, err := AttachFiles(context.Background(), nil, cfg, c.args)
+			var te *mcptool.Error
 			if !errors.As(err, &te) {
-				t.Fatalf("expected *toolerr.Error, got %T: %v", err, err)
+				t.Fatalf("expected *mcptool.Error, got %T: %v", err, err)
 			}
 			if te.Code != c.code {
 				t.Errorf("got code %q, want %q (err=%v)", te.Code, c.code, err)
+			}
+			if got, _ := te.Details["argument"].(string); c.arg != "" && got != c.arg {
+				t.Errorf("details.argument = %q, want %q", got, c.arg)
 			}
 		})
 	}

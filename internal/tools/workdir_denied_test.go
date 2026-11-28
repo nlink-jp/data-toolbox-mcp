@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nlink-jp/mcptool"
+
 	"github.com/nlink-jp/data-toolbox-mcp/internal/toolerr"
 )
 
@@ -32,7 +34,7 @@ func wantDenied(t *testing.T, dir string) {
 		t.Fatalf("resolveWorkDir(%q) accepted the server's own directory; want %s",
 			dir, toolerr.CodeWorkDirDenied)
 	}
-	var te *toolerr.Error
+	var te *mcptool.Error
 	if !errors.As(err, &te) {
 		t.Fatalf("resolveWorkDir(%q) = %v, which is not a structured tool error", dir, err)
 	}
@@ -92,7 +94,7 @@ func TestWorkDirAcceptsOrdinaryDir(t *testing.T) {
 // TestOnlyOnePlaceConstructsAResolver closes the class rather than the eight
 // instances of it. Every tool once built its own `workdir.Resolver{}` with an
 // empty Denied list and none of them denied anything. The rule is a property
-// of the package — one construction site, a workdir.NewResolver call in
+// of the package — one construction site, a workdir.New call (mcptool's) in
 // workdir.go, and no Resolver literal anywhere (a literal is the zero value,
 // which refuses every call) — and this walks the syntax trees to hold it, so
 // the next tool cannot reintroduce the defect by copying its neighbour.
@@ -120,7 +122,7 @@ func TestOnlyOnePlaceConstructsAResolver(t *testing.T) {
 			ast.Inspect(file, func(n ast.Node) bool {
 				switch x := n.(type) {
 				case *ast.CallExpr:
-					if sel, ok := x.Fun.(*ast.SelectorExpr); ok && isWorkdir(sel, "NewResolver") {
+					if sel, ok := x.Fun.(*ast.SelectorExpr); ok && isWorkdir(sel, "New") {
 						calls[filepath.Base(name)]++
 					}
 				case *ast.CompositeLit:
@@ -134,12 +136,12 @@ func TestOnlyOnePlaceConstructsAResolver(t *testing.T) {
 	}
 
 	if calls[allowed] == 0 {
-		t.Errorf("no workdir.NewResolver call in %s; the single construction "+
+		t.Errorf("no workdir.New call in %s; the single construction "+
 			"point moved and this test no longer guards anything", allowed)
 	}
 	for name, n := range calls {
 		if name != allowed {
-			t.Errorf("%s calls workdir.NewResolver %d time(s); every tool must "+
+			t.Errorf("%s calls workdir.New %d time(s); every tool must "+
 				"go through resolveWorkDir in %s", name, n, allowed)
 		}
 	}

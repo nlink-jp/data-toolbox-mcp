@@ -5,17 +5,17 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/nlink-jp/mcptool"
+	"github.com/nlink-jp/mcptool/workdir"
+
 	"github.com/nlink-jp/data-toolbox-mcp/internal/config"
-	"github.com/nlink-jp/data-toolbox-mcp/internal/mcpserver"
 	"github.com/nlink-jp/data-toolbox-mcp/internal/toolerr"
-	"github.com/nlink-jp/data-toolbox-mcp/internal/workdir"
 	"github.com/nlink-jp/data-toolbox-mcp/internal/workspace"
 )
 
@@ -61,19 +61,25 @@ var textExts = map[string]bool{
 //
 // Resolves each path under the workspace's <host_work_dir>, dispatches by
 // file extension into image / text / metadata-only, enforces per-file and
-// cumulative byte caps, and returns a mcpserver.RawResult with a summary
+// cumulative byte caps, and returns mcptool.Blocks: a summary
 // text block followed by one content block per file. MCP clients (Claude
 // Desktop) render image blocks inline.
 //
 // The workspace is NOT Ensure'd (no Podman call). attach_files is pure host
 // filesystem inspection.
-func AttachFiles(ctx context.Context, _ *workspace.Manager, cfg *config.Config, rawArgs json.RawMessage) (any, error) {
-	var args attachFilesArgs
-	if err := decodeArgs(rawArgs, &args); err != nil {
+func AttachFiles(ctx context.Context, _ *workspace.Manager, cfg *config.Config, args attachFilesArgs) (any, error) {
+	blocks, err := attachBlocks(ctx, cfg, args)
+	if err != nil {
 		return nil, err
 	}
-	if args.WorkspaceID == "" {
-		return nil, toolerr.New(toolerr.CodeMissingArgument, "workspace_id is required")
+	return mcptool.Blocks(blocks...), nil
+}
+
+// attachBlocks is attach_files' answer as its blocks, in order: the summary,
+// then one per file. Tests read them here; the tool returns them as given.
+func attachBlocks(ctx context.Context, cfg *config.Config, args attachFilesArgs) ([]mcptool.Block, error) {
+	if err := firstEmpty("workspace_id", args.WorkspaceID); err != nil {
+		return nil, err
 	}
 	workDir, err := resolveWorkDir(ctx, args.WorkDir)
 	if err != nil {
@@ -83,10 +89,10 @@ func AttachFiles(ctx context.Context, _ *workspace.Manager, cfg *config.Config, 
 		return nil, err
 	}
 	if len(args.Paths) == 0 {
-		return nil, toolerr.New(toolerr.CodeMissingArgument, "paths must contain at least 1 entry")
+		return nil, mcptool.NewError(toolerr.CodeInvalidArguments, "paths must contain at least 1 entry").With("argument", "paths")
 	}
 	if len(args.Paths) > attachMaxPaths {
-		return nil, toolerr.Newf(toolerr.CodeInvalidArguments,
+		return nil, mcptool.Errorf(toolerr.CodeInvalidArguments,
 			"too many paths: got %d, max %d", len(args.Paths), attachMaxPaths)
 	}
 
@@ -114,7 +120,7 @@ func AttachFiles(ctx context.Context, _ *workspace.Manager, cfg *config.Config, 
 		maxTotal = 20 * 1024 * 1024
 	}
 
-	var blocks []mcpserver.ContentBlock
+	var blocks []mcptool.Block
 	var totalBytes int64
 	reports := make([]attachReport, 0, len(args.Paths))
 
@@ -125,7 +131,7 @@ func AttachFiles(ctx context.Context, _ *workspace.Manager, cfg *config.Config, 
 		if rerr != nil {
 			rep.Status = "rejected"
 			rep.Reason = rerr.Error()
-			blocks = append(blocks, mcpserver.ContentBlock{
+			blocks = append(blocks, mcptool.Block{
 				Type: "text",
 				Text: fmt.Sprintf("rejected: %s — %s\n", p, rerr.Error()),
 			})
@@ -141,7 +147,7 @@ func AttachFiles(ctx context.Context, _ *workspace.Manager, cfg *config.Config, 
 		if why := workdir.Sensitive(absPath, workdir.Where(absPath)); why != "" {
 			rep.Status = "rejected"
 			rep.Reason = "refused: " + why
-			blocks = append(blocks, mcpserver.ContentBlock{
+			blocks = append(blocks, mcptool.Block{
 				Type: "text",
 				Text: fmt.Sprintf("rejected: %s — %s\n", p, rep.Reason),
 			})
@@ -158,7 +164,7 @@ func AttachFiles(ctx context.Context, _ *workspace.Manager, cfg *config.Config, 
 		if err != nil && !os.IsNotExist(err) {
 			rep.Status = "rejected"
 			rep.Reason = "not readable inside the workspace /work: " + err.Error()
-			blocks = append(blocks, mcpserver.ContentBlock{
+			blocks = append(blocks, mcptool.Block{
 				Type: "text",
 				Text: fmt.Sprintf("rejected: %s — %s\n", p, rep.Reason),
 			})
@@ -168,7 +174,7 @@ func AttachFiles(ctx context.Context, _ *workspace.Manager, cfg *config.Config, 
 		if err != nil {
 			rep.Status = "missing"
 			rep.Reason = err.Error()
-			blocks = append(blocks, mcpserver.ContentBlock{
+			blocks = append(blocks, mcptool.Block{
 				Type: "text",
 				Text: fmt.Sprintf("missing: %s\n", absPath),
 			})
@@ -178,7 +184,7 @@ func AttachFiles(ctx context.Context, _ *workspace.Manager, cfg *config.Config, 
 		if fi.IsDir() {
 			rep.Status = "rejected"
 			rep.Reason = "is a directory"
-			blocks = append(blocks, mcpserver.ContentBlock{
+			blocks = append(blocks, mcptool.Block{
 				Type: "text",
 				Text: fmt.Sprintf("rejected: %s is a directory\n", absPath),
 			})
@@ -190,7 +196,7 @@ func AttachFiles(ctx context.Context, _ *workspace.Manager, cfg *config.Config, 
 		if !fi.Mode().IsRegular() {
 			rep.Status = "rejected"
 			rep.Reason = "is not a regular file"
-			blocks = append(blocks, mcpserver.ContentBlock{
+			blocks = append(blocks, mcptool.Block{
 				Type: "text",
 				Text: fmt.Sprintf("rejected: %s is not a regular file\n", absPath),
 			})
@@ -229,13 +235,13 @@ func AttachFiles(ctx context.Context, _ *workspace.Manager, cfg *config.Config, 
 			if err != nil {
 				rep.Status = "read_error"
 				rep.Reason = err.Error()
-				blocks = append(blocks, mcpserver.ContentBlock{
+				blocks = append(blocks, mcptool.Block{
 					Type: "text",
 					Text: fmt.Sprintf("read_error: %s — %s\n", absPath, err.Error()),
 				})
 				break
 			}
-			blocks = append(blocks, mcpserver.ContentBlock{
+			blocks = append(blocks, mcptool.Block{
 				Type:     "image",
 				Data:     base64.StdEncoding.EncodeToString(data),
 				MimeType: imageExts[ext],
@@ -247,20 +253,20 @@ func AttachFiles(ctx context.Context, _ *workspace.Manager, cfg *config.Config, 
 			if err != nil {
 				rep.Status = "read_error"
 				rep.Reason = err.Error()
-				blocks = append(blocks, mcpserver.ContentBlock{
+				blocks = append(blocks, mcptool.Block{
 					Type: "text",
 					Text: fmt.Sprintf("read_error: %s — %s\n", absPath, err.Error()),
 				})
 				break
 			}
-			blocks = append(blocks, mcpserver.ContentBlock{
+			blocks = append(blocks, mcptool.Block{
 				Type: "text",
 				Text: string(data),
 			})
 			totalBytes += rep.Size
 			rep.Status = "attached"
 		case "metadata":
-			blocks = append(blocks, mcpserver.ContentBlock{
+			blocks = append(blocks, mcptool.Block{
 				Type: "text",
 				Text: metadataText(root, rel, absPath, fi, rep.Reason),
 			})
@@ -270,14 +276,14 @@ func AttachFiles(ctx context.Context, _ *workspace.Manager, cfg *config.Config, 
 		reports = append(reports, rep)
 	}
 
-	out := make([]mcpserver.ContentBlock, 0, 1+len(blocks))
-	out = append(out, mcpserver.ContentBlock{
+	out := make([]mcptool.Block, 0, 1+len(blocks))
+	out = append(out, mcptool.Block{
 		Type: "text",
 		Text: buildSummary(args.WorkspaceID, hostWorkDir, reports),
 	})
 	out = append(out, blocks...)
 
-	return mcpserver.RawResult{Content: out}, nil
+	return out, nil
 }
 
 // attachReport is internal bookkeeping for the per-call summary text.

@@ -7,16 +7,15 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"os/signal"
-	"syscall"
+
+	"github.com/nlink-jp/mcptool"
+	"github.com/nlink-jp/mcptool/serve"
+	"github.com/spf13/cobra"
 
 	"github.com/nlink-jp/data-toolbox-mcp/internal/config"
 	"github.com/nlink-jp/data-toolbox-mcp/internal/logging"
-	"github.com/nlink-jp/data-toolbox-mcp/internal/mcpserver"
 	"github.com/nlink-jp/data-toolbox-mcp/internal/tools"
-	"github.com/nlink-jp/data-toolbox-mcp/internal/transport"
 	"github.com/nlink-jp/data-toolbox-mcp/internal/workspace"
-	"github.com/spf13/cobra"
 )
 
 // configPath is bound to a persistent flag on rootCmd so both
@@ -31,12 +30,11 @@ var serveCmd = &cobra.Command{
 	RunE:  runServe,
 }
 
-// notifyContext is signal.NotifyContext, and serveStdin and serveStdout the
-// process's streams; tests stand in for them.
+// serveStdin and serveStdout are the process's streams; tests stand in for
+// them, and for the signal through mcptool's serve.NotifyContext.
 var (
-	notifyContext           = signal.NotifyContext
-	serveStdin    io.Reader = os.Stdin
-	serveStdout   io.Writer = os.Stdout
+	serveStdin  io.Reader = os.Stdin
+	serveStdout io.Writer = os.Stdout
 )
 
 func runServe(cmd *cobra.Command, args []string) error {
@@ -54,10 +52,10 @@ func runServe(cmd *cobra.Command, args []string) error {
 	}
 
 	mgr := newWorkspaceManager(cfg)
-	srv := newServer(transport.NewStdioTransport(serveStdin, serveStdout), logger, mgr, cfg)
-
-	ctx, cancel := notifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer cancel()
+	srv, err := newServer(logger, mgr, cfg)
+	if err != nil {
+		return err
+	}
 
 	defer func() {
 		if cfg.Container.StopOnExit {
@@ -66,18 +64,28 @@ func runServe(cmd *cobra.Command, args []string) error {
 		}
 	}()
 
-	// Serve returns nil for EOF and for a signal's cancellation.
-	return srv.Serve(ctx)
+	// serve.Run cancels the server's ctx on SIGINT and SIGTERM, and returns nil
+	// for EOF and for a signal's cancellation (ADR-0014).
+	return serve.Run(context.Background(), srv, serve.Options{Stdin: serveStdin, Stdout: serveStdout, Logger: logger})
 }
 
 // newServer builds the MCP server that serve runs: the initialize-time
 // instructions and every tool. It is the only place in this package that
 // constructs one, so a test that drives it sees what the binary answers.
-func newServer(tr *transport.StdioTransport, logger *slog.Logger, mgr *workspace.Manager, cfg *config.Config) *mcpserver.Server {
-	srv := mcpserver.New("data-toolbox-mcp", Version, tr, logger)
-	srv.SetInstructions(tools.Instructions)
-	tools.Register(srv, mgr, cfg)
-	return srv
+//
+// mcptool's defaults hold what this server asks for: one call at a time (the
+// workspace manager and the job state assume it) and calls sent side by side
+// waiting in a queue of 256. A nil logger logs warnings to stderr.
+func newServer(logger *slog.Logger, mgr *workspace.Manager, cfg *config.Config) (*mcptool.Server, error) {
+	srv, err := mcptool.New(mcptool.Info{Name: "data-toolbox-mcp", Version: Version, Instructions: tools.Instructions},
+		mcptool.Options{Logger: logger})
+	if err != nil {
+		return nil, err
+	}
+	if err := tools.Register(srv, mgr, cfg); err != nil {
+		return nil, err
+	}
+	return srv, nil
 }
 
 // resolveConfig loads explicit path if given, otherwise searches standard

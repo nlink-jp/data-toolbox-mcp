@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nlink-jp/mcptool"
+
 	"github.com/nlink-jp/data-toolbox-mcp/internal/config"
 	"github.com/nlink-jp/data-toolbox-mcp/internal/toolerr"
 )
@@ -58,7 +60,7 @@ func NewManager(cfg *config.Config, podman *PodmanClient, check func(dir string)
 // judge applies the workspace check to <workDir>/<id>.
 func (m *Manager) judge(workDir, id string) error {
 	if m.check == nil {
-		return toolerr.New(toolerr.CodeWorkDirDenied,
+		return mcptool.NewError(toolerr.CodeWorkDirDenied,
 			"this server's workspace check was not set up (workspace.NewManager)")
 	}
 	return m.check(filepath.Join(filepath.Clean(workDir), id))

@@ -6,14 +6,16 @@ package tools
 import (
 	"path/filepath"
 
+	"github.com/nlink-jp/mcptool"
+	"github.com/nlink-jp/mcptool/workdir"
+
 	"github.com/nlink-jp/data-toolbox-mcp/internal/toolerr"
-	"github.com/nlink-jp/data-toolbox-mcp/internal/workdir"
 )
 
 // ErrPathNotAllowed is the sentinel for a refused host path.
 // errors.Is(err, ErrPathNotAllowed) matches by Code so wrapped variants with
 // the requested path baked into the message still satisfy it.
-var ErrPathNotAllowed = toolerr.New(toolerr.CodePathNotAllowed, "path_not_allowed")
+var ErrPathNotAllowed = mcptool.NewError(toolerr.CodePathNotAllowed, "path_not_allowed")
 
 // ResolveInput returns the symlink-resolved absolute path of filePath, and
 // refuses it only if it lands in a blacklisted location.
@@ -35,7 +37,7 @@ var ErrPathNotAllowed = toolerr.New(toolerr.CodePathNotAllowed, "path_not_allowe
 func ResolveInput(filePath string) (string, error) {
 	abs, err := filepath.Abs(filePath)
 	if err != nil {
-		return "", toolerr.Newf(toolerr.CodeInvalidArguments, "filepath.Abs: %v", err)
+		return "", mcptool.Errorf(toolerr.CodeInvalidArguments, "filepath.Abs: %v", err)
 	}
 	where := workdir.Where(abs)
 	if err := refused(filePath, where); err != nil {
@@ -43,7 +45,7 @@ func ResolveInput(filePath string) (string, error) {
 	}
 	real, err := filepath.EvalSymlinks(where)
 	if err != nil {
-		return "", toolerr.Newf(toolerr.CodeInvalidArguments, "filepath.EvalSymlinks: %v", err)
+		return "", mcptool.Errorf(toolerr.CodeInvalidArguments, "filepath.EvalSymlinks: %v", err)
 	}
 	real = filepath.Clean(real)
 	// It resolved somewhere other than it was placed: it changed in between.
@@ -62,7 +64,7 @@ func ResolveInput(filePath string) (string, error) {
 // ~/.aws), so echoing it would say which entries exist and where they lead.
 func refused(filePath, where string) error {
 	if why := workdir.Sensitive(filePath, where); why != "" {
-		return toolerr.Newf(toolerr.CodePathNotAllowed,
+		return mcptool.Errorf(toolerr.CodePathNotAllowed,
 			"path_not_allowed: %s is refused: %s", filePath, why).WithDetails(map[string]any{
 			"file_path": filePath,
 		})

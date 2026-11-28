@@ -1,15 +1,13 @@
-package tools_test
+package tools
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/nlink-jp/data-toolbox-mcp/internal/config"
-	"github.com/nlink-jp/data-toolbox-mcp/internal/tools"
 	"github.com/nlink-jp/data-toolbox-mcp/internal/workspace"
 )
 
@@ -44,22 +42,17 @@ func TestIntegrationFullToolFlow(t *testing.T) {
 		t.Skipf("runtime image %q not built locally; run `data-toolbox-mcp build-runtime` first", cfg.Container.Image)
 	}
 
-	mgr := workspace.NewManager(cfg, pc, tools.WorkspaceCheck)
+	mgr := workspace.NewManager(cfg, pc, WorkspaceCheck)
 	defer mgr.Cleanup(context.Background())
 
 	ctx := context.Background()
 
 	// 1) load_data
-	res, err := tools.LoadData(ctx, mgr, cfg, json.RawMessage(`{
-		"work_dir":"`+work+`",
-		"workspace_id":"itest",
-		"file_path":"`+csv+`",
-		"table_name":"sample"
-	}`))
+	res, err := LoadData(ctx, mgr, cfg, loadDataArgs{WorkDir: work, WorkspaceID: "itest", FilePath: csv, TableName: "sample"})
 	if err != nil {
 		t.Fatalf("load_data: %v", err)
 	}
-	ld := res.(tools.LoadDataResult)
+	ld := res.(LoadDataResult)
 	if ld.RowsLoaded != 3 {
 		t.Errorf("load_data rows_loaded = %d, want 3", ld.RowsLoaded)
 	}
@@ -68,15 +61,11 @@ func TestIntegrationFullToolFlow(t *testing.T) {
 	}
 
 	// 2) query_data
-	res, err = tools.QueryData(ctx, mgr, cfg, json.RawMessage(`{
-		"work_dir":"`+work+`",
-		"workspace_id":"itest",
-		"sql":"SELECT a, b FROM sample ORDER BY a"
-	}`))
+	res, err = QueryData(ctx, mgr, cfg, queryDataArgs{WorkDir: work, WorkspaceID: "itest", SQL: "SELECT a, b FROM sample ORDER BY a"})
 	if err != nil {
 		t.Fatalf("query_data: %v", err)
 	}
-	qd := res.(tools.QueryDataResult)
+	qd := res.(QueryDataResult)
 	if qd.RowCount != 3 {
 		t.Errorf("query_data row_count = %d, want 3", qd.RowCount)
 	}
@@ -85,16 +74,12 @@ func TestIntegrationFullToolFlow(t *testing.T) {
 	}
 
 	// 3) execute_code (positive path)
-	res, err = tools.ExecuteCode(ctx, mgr, cfg, json.RawMessage(`{
-		"work_dir":"`+work+`",
-		"workspace_id":"itest",
-		"language":"python",
-		"code":"import duckdb\ncon=duckdb.connect('/work/analysis.duckdb')\nprint(con.execute('SELECT count(*) FROM sample').fetchone()[0])\n"
-	}`))
+	res, err = ExecuteCode(ctx, mgr, cfg, executeCodeArgs{WorkDir: work, WorkspaceID: "itest", Language: "python",
+		Code: "import duckdb\ncon=duckdb.connect('/work/analysis.duckdb')\nprint(con.execute('SELECT count(*) FROM sample').fetchone()[0])\n"})
 	if err != nil {
 		t.Fatalf("execute_code: %v", err)
 	}
-	ec := res.(tools.ExecuteCodeResult)
+	ec := res.(ExecuteCodeResult)
 	if ec.ExitCode != 0 {
 		t.Errorf("execute_code exit code = %d, want 0; stderr=%q", ec.ExitCode, ec.Stderr)
 	}
@@ -103,12 +88,7 @@ func TestIntegrationFullToolFlow(t *testing.T) {
 	}
 
 	// 4) execute_code rejects unsupported language
-	_, err = tools.ExecuteCode(ctx, mgr, cfg, json.RawMessage(`{
-		"work_dir":"`+work+`",
-		"workspace_id":"itest",
-		"language":"bash",
-		"code":"echo hi"
-	}`))
+	_, err = ExecuteCode(ctx, mgr, cfg, executeCodeArgs{WorkDir: work, WorkspaceID: "itest", Language: "bash", Code: "echo hi"})
 	if err == nil || !strings.Contains(err.Error(), "unsupported_language") {
 		t.Errorf("expected unsupported_language error, got: %v", err)
 	}
@@ -120,12 +100,7 @@ func TestIntegrationFullToolFlow(t *testing.T) {
 	if err := os.WriteFile(secret, []byte("TOKEN=x\n"), 0o600); err != nil {
 		t.Fatalf("write .env: %v", err)
 	}
-	_, err = tools.LoadData(ctx, mgr, cfg, json.RawMessage(`{
-		"work_dir":"`+work+`",
-		"workspace_id":"itest",
-		"file_path":"`+secret+`",
-		"table_name":"secret"
-	}`))
+	_, err = LoadData(ctx, mgr, cfg, loadDataArgs{WorkDir: work, WorkspaceID: "itest", FilePath: secret, TableName: "secret"})
 	if err == nil || !strings.Contains(err.Error(), "path_not_allowed") {
 		t.Errorf("expected path_not_allowed error, got: %v", err)
 	}

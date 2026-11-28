@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 
+	"github.com/nlink-jp/mcptool"
+
 	"github.com/nlink-jp/data-toolbox-mcp/internal/config"
 	"github.com/nlink-jp/data-toolbox-mcp/internal/toolerr"
 	"github.com/nlink-jp/data-toolbox-mcp/internal/workspace"
@@ -39,13 +41,9 @@ type DescribeWorkspaceResult struct {
 // Returns every user table's schema in the workspace, intended to be called
 // once when the LLM resumes work on an existing workspace (or at any time
 // to confirm "what's in here?").
-func DescribeWorkspace(ctx context.Context, mgr *workspace.Manager, cfg *config.Config, rawArgs json.RawMessage) (any, error) {
-	var args describeWorkspaceArgs
-	if err := decodeArgs(rawArgs, &args); err != nil {
+func DescribeWorkspace(ctx context.Context, mgr *workspace.Manager, cfg *config.Config, args describeWorkspaceArgs) (any, error) {
+	if err := firstEmpty("workspace_id", args.WorkspaceID); err != nil {
 		return nil, err
-	}
-	if args.WorkspaceID == "" {
-		return nil, toolerr.New(toolerr.CodeMissingArgument, "workspace_id is required")
 	}
 
 	workDir, err := resolveWorkDir(ctx, args.WorkDir)
@@ -75,10 +73,10 @@ print(json.dumps({"tables": out}))
 `
 	res, err := execScript(ctx, mgr, w, cfg, "describe_ws", script)
 	if err != nil {
-		return nil, toolerr.Newf(toolerr.CodeContainerFailed, "podman exec: %v", err)
+		return nil, mcptool.Errorf(toolerr.CodeContainerFailed, "podman exec: %v", err)
 	}
 	if res.ExitCode != 0 {
-		return nil, toolerr.Newf(toolerr.CodeScriptFailed,
+		return nil, mcptool.Errorf(toolerr.CodeScriptFailed,
 			"describe_workspace script failed (exit %d): %s",
 			res.ExitCode, string(res.Stderr)).WithDetails(map[string]any{
 			"exit_code": res.ExitCode,
@@ -90,7 +88,7 @@ print(json.dumps({"tables": out}))
 		Tables []TableInfo `json:"tables"`
 	}
 	if err := json.Unmarshal(res.Stdout, &parsed); err != nil {
-		return nil, toolerr.Newf(toolerr.CodeScriptOutputParse,
+		return nil, mcptool.Errorf(toolerr.CodeScriptOutputParse,
 			"parse python output: %v", err).WithDetails(map[string]any{
 			"stdout": string(res.Stdout),
 		})

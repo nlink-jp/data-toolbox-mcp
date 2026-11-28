@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/nlink-jp/data-toolbox-mcp/internal/mcpserver"
 )
 
 // /work is writable by whatever execute_code runs, so a symlink in it is input
@@ -30,12 +28,12 @@ func plantSecret(t *testing.T) string {
 func attachText(t *testing.T, work string, paths ...string) string {
 	t.Helper()
 	cfg, _ := setupAttachWorkspace(t, nil) // only for the config
-	res, err := AttachFiles(context.Background(), nil, cfg, attachInput{work: work, wsID: "wsA", paths: paths}.rawArgs())
+	res, err := attachBlocks(context.Background(), cfg, attachInput{work: work, wsID: "wsA", paths: paths}.args())
 	if err != nil {
 		t.Fatalf("AttachFiles: %v", err)
 	}
 	var sb strings.Builder
-	for _, b := range res.(mcpserver.RawResult).Content {
+	for _, b := range res {
 		sb.WriteString(b.Text)
 		sb.WriteString(b.Data)
 		sb.WriteString("\n")

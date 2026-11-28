@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/nlink-jp/mcptool"
+
 	"github.com/nlink-jp/data-toolbox-mcp/internal/config"
 	"github.com/nlink-jp/data-toolbox-mcp/internal/toolerr"
 	"github.com/nlink-jp/data-toolbox-mcp/internal/workspace"
@@ -41,13 +43,9 @@ type QueryDataResult struct {
 var catalogMissingTablePattern = regexp.MustCompile(`(?i)Table(?: with name)?\s+(?:"|with name\s+)?([A-Za-z_][A-Za-z0-9_]*)["']?\s+(?:does not exist|not found)`)
 
 // QueryData implements the query_data MCP tool.
-func QueryData(ctx context.Context, mgr *workspace.Manager, cfg *config.Config, rawArgs json.RawMessage) (any, error) {
-	var args queryDataArgs
-	if err := decodeArgs(rawArgs, &args); err != nil {
+func QueryData(ctx context.Context, mgr *workspace.Manager, cfg *config.Config, args queryDataArgs) (any, error) {
+	if err := firstEmpty("workspace_id", args.WorkspaceID, "sql", strings.TrimSpace(args.SQL)); err != nil {
 		return nil, err
-	}
-	if args.WorkspaceID == "" || strings.TrimSpace(args.SQL) == "" {
-		return nil, toolerr.New(toolerr.CodeMissingArgument, "workspace_id and sql are required")
 	}
 
 	workDir, err := resolveWorkDir(ctx, args.WorkDir)
@@ -87,7 +85,7 @@ print(json.dumps({"rows": out_rows, "row_count": len(out_rows)}, default=str))
 
 	res, err := execScript(ctx, mgr, w, cfg, "query", script)
 	if err != nil {
-		return nil, toolerr.Newf(toolerr.CodeContainerFailed, "podman exec: %v", err)
+		return nil, mcptool.Errorf(toolerr.CodeContainerFailed, "podman exec: %v", err)
 	}
 	if res.ExitCode != 0 {
 		return nil, buildQueryScriptError(ctx, mgr, w, cfg, args.WorkspaceID, res.ExitCode, res.Stderr)
@@ -98,7 +96,7 @@ print(json.dumps({"rows": out_rows, "row_count": len(out_rows)}, default=str))
 		RowCount int              `json:"row_count"`
 	}
 	if err := json.Unmarshal(res.Stdout, &raw); err != nil {
-		return nil, toolerr.Newf(toolerr.CodeScriptOutputParse,
+		return nil, mcptool.Errorf(toolerr.CodeScriptOutputParse,
 			"parse python output: %v", err).WithDetails(map[string]any{
 			"stdout": string(res.Stdout),
 			"stderr": string(res.Stderr),
@@ -175,7 +173,7 @@ func buildQueryScriptError(ctx context.Context, mgr *workspace.Manager, w *works
 			details["other_workspaces"] = others
 		}
 	}
-	return toolerr.Newf(toolerr.CodeScriptFailed,
+	return mcptool.Errorf(toolerr.CodeScriptFailed,
 		"query_data script failed (exit %d): %s", exitCode, strings.TrimSpace(string(stderr))).
 		WithDetails(details)
 }

@@ -2,9 +2,10 @@ package tools
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"time"
+
+	"github.com/nlink-jp/mcptool"
 
 	"github.com/nlink-jp/data-toolbox-mcp/internal/config"
 	"github.com/nlink-jp/data-toolbox-mcp/internal/toolerr"
@@ -31,16 +32,12 @@ type ExecuteCodeResult struct {
 
 // ExecuteCode implements the execute_code MCP tool.
 // Only language="python" is accepted (ADR-0003).
-func ExecuteCode(ctx context.Context, mgr *workspace.Manager, cfg *config.Config, rawArgs json.RawMessage) (any, error) {
-	var args executeCodeArgs
-	if err := decodeArgs(rawArgs, &args); err != nil {
+func ExecuteCode(ctx context.Context, mgr *workspace.Manager, cfg *config.Config, args executeCodeArgs) (any, error) {
+	if err := firstEmpty("workspace_id", args.WorkspaceID, "code", args.Code); err != nil {
 		return nil, err
 	}
-	if args.WorkspaceID == "" || args.Code == "" {
-		return nil, toolerr.New(toolerr.CodeMissingArgument, "workspace_id and code are required")
-	}
 	if args.Language != "python" {
-		return nil, toolerr.Newf(toolerr.CodeUnsupportedLanguage,
+		return nil, mcptool.Errorf(toolerr.CodeUnsupportedLanguage,
 			"unsupported_language: %q (only \"python\" is supported in Phase 1)", args.Language).
 			WithDetails(map[string]any{"requested": args.Language, "supported": []string{"python"}})
 	}
@@ -57,7 +54,7 @@ func ExecuteCode(ctx context.Context, mgr *workspace.Manager, cfg *config.Config
 
 	name := "exec-" + randomHex() + ".py"
 	if err := writeInWork(w.WorkDir, w.ID, "_code", name, strings.NewReader(args.Code)); err != nil {
-		return nil, toolerr.Newf(toolerr.CodeWorkspaceFailed, "write code: %v", err)
+		return nil, mcptool.Errorf(toolerr.CodeWorkspaceFailed, "write code: %v", err)
 	}
 
 	timeoutSec := cfg.Container.Limits.TimeoutSeconds
@@ -66,7 +63,7 @@ func ExecuteCode(ctx context.Context, mgr *workspace.Manager, cfg *config.Config
 	}
 	res, err := mgr.Exec(ctx, w, []string{"python", "/work/_code/" + name}, time.Duration(timeoutSec)*time.Second)
 	if err != nil {
-		return nil, toolerr.Newf(toolerr.CodeContainerFailed, "podman exec: %v", err)
+		return nil, mcptool.Errorf(toolerr.CodeContainerFailed, "podman exec: %v", err)
 	}
 	return ExecuteCodeResult{
 		Stdout:      string(res.Stdout),

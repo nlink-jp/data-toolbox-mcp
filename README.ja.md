@@ -28,6 +28,7 @@ LLM プロバイダーには一切依存しません。stdio で素の MCP プ�
 - **workspace_id スコープ**: 各 workspace がコンテナ 1 つと DuckDB ファイル 1 つを所有。サーバー再起動を跨いで永続。([ADR-0001](docs/ja/adr/0001-workspace-id-lifecycle.ja.md))
 - **Podman サンドボックス**: 既定で `network=none`、CPU / memory / timeout 上限を config で調整可能。([ADR-0002](docs/ja/adr/0002-podman-engine-choice.ja.md))
 - **MCP の新旧両方の時代**: 2026-07-28 版（`server/discover` で探るクライアント）と、それより前の `initialize` の握手（2025-11-25・2025-06-18・2024-11-05）を、組織の共通モジュール [nlink-jp/mcp](https://github.com/nlink-jp/mcp) で話す。パイプで流し込んだ要求には、入力の終わりで終了する前にすべて答える。([ADR-0013](docs/ja/adr/0013-mcp-through-nlink-jp-mcp.ja.md))
+- **ツールの作法は [nlink-jp/mcptool](https://github.com/nlink-jp/mcptool)**: 引数はツールが動く前に読む。宣言していない名前・大文字小文字の違う名前・型の誤りは `invalid_arguments`、必須の欠けは `missing_argument`、空の値は `invalid_arguments` で、どれも `details.argument` に引数の名前が入る。`work_dir` の引数が無くても、要求の `_meta`（`jp.nlink/work_dir`）にあれば、その作業ディレクトリを使う。([ADR-0014](docs/ja/adr/0014-tool-conventions-through-mcptool.ja.md))
 - **Python ランタイム**（`duckdb`, `pandas`, `polars`, `pyarrow` 同梱）([ADR-0003](docs/ja/adr/0003-python-only-runtime.ja.md))
 - **stdio トランスポートのみ** — ネットワーク非公開、認証不要。([ADR-0004](docs/ja/adr/0004-stdio-only-transport.ja.md))
 - **レジストリ push なし** — ランタイム Dockerfile は `go:embed` でバイナリに同梱、初回利用時にローカル build。([ADR-0005](docs/ja/adr/0005-local-build-image-distribution.ja.md))

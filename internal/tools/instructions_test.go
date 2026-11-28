@@ -6,12 +6,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nlink-jp/data-toolbox-mcp/internal/mcpserver"
+	"github.com/nlink-jp/mcptool"
 )
 
 // declaredProperties returns the argument names a tool's input schema
 // declares.
-func declaredProperties(t *testing.T, tool mcpserver.Tool) map[string]bool {
+func declaredProperties(t *testing.T, tool mcptool.Tool) map[string]bool {
 	t.Helper()
 	var schema struct {
 		Properties map[string]json.RawMessage `json:"properties"`

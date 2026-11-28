@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nlink-jp/mcptool"
+
 	"github.com/nlink-jp/data-toolbox-mcp/internal/config"
 	"github.com/nlink-jp/data-toolbox-mcp/internal/toolerr"
 )
@@ -46,8 +48,7 @@ func TestExistenceIsNotRevealedByLoadData(t *testing.T) {
 	// work_dir is left out: a path the floor lets through is then answered
 	// work_dir_required, before anything reaches a container.
 	answer := func(file string) string {
-		raw, _ := json.Marshal(map[string]any{"workspace_id": "w", "file_path": file, "table_name": "t"})
-		_, err := LoadData(context.Background(), nil, config.Default(), raw)
+		_, err := LoadData(context.Background(), nil, config.Default(), loadDataArgs{WorkspaceID: "w", FilePath: file, TableName: "t"})
 		return errAnswer(err)
 	}
 	for _, c := range []struct{ name, arg, leaf, link string }{
@@ -107,8 +108,7 @@ func TestExistenceIsNotRevealedByAttachFiles(t *testing.T) {
 	symlinkOrSkip(t, filepath.Join(home, ".aws"), filepath.Join(wsWork, "lnk_dir"))
 
 	answer := func(p string) string {
-		raw, _ := json.Marshal(map[string]any{"work_dir": work, "workspace_id": "wsA", "paths": []string{p}})
-		res, err := AttachFiles(context.Background(), nil, config.Default(), raw)
+		res, err := attachBlocks(context.Background(), config.Default(), attachFilesArgs{WorkDir: work, WorkspaceID: "wsA", Paths: []string{p}})
 		if err != nil {
 			return errAnswer(err)
 		}
@@ -142,7 +142,7 @@ func errAnswer(err error) string {
 	if err == nil {
 		return "accepted"
 	}
-	var te *toolerr.Error
+	var te *mcptool.Error
 	if !errors.As(err, &te) {
 		return "untyped: " + err.Error()
 	}
@@ -188,8 +188,7 @@ func TestPlacementCornersOfLoadData(t *testing.T) {
 	}
 	writeFileAt(t, filepath.Join(other, "probe_f"), "x")
 	answer := func(file string) string {
-		raw, _ := json.Marshal(map[string]any{"workspace_id": "w", "file_path": file, "table_name": "t"})
-		_, err := LoadData(context.Background(), nil, config.Default(), raw)
+		_, err := LoadData(context.Background(), nil, config.Default(), loadDataArgs{WorkspaceID: "w", FilePath: file, TableName: "t"})
 		return errAnswer(err)
 	}
 	for _, target := range []string{filepath.Join(home, ".aws", "c.csv"), filepath.Join(plant, "ordinary.csv")} {

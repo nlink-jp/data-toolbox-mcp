@@ -2,10 +2,11 @@ package tools
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/nlink-jp/mcptool"
 
 	"github.com/nlink-jp/data-toolbox-mcp/internal/config"
 	"github.com/nlink-jp/data-toolbox-mcp/internal/toolerr"
@@ -25,14 +26,9 @@ type loadFromWorkArgs struct {
 // no host path is named at all. The file_path must start with /work/ and stay
 // inside the workspace's host-side work directory after symlink-clean
 // resolution (defense-in-depth).
-func LoadFromWork(ctx context.Context, mgr *workspace.Manager, cfg *config.Config, rawArgs json.RawMessage) (any, error) {
-	var args loadFromWorkArgs
-	if err := decodeArgs(rawArgs, &args); err != nil {
+func LoadFromWork(ctx context.Context, mgr *workspace.Manager, cfg *config.Config, args loadFromWorkArgs) (any, error) {
+	if err := firstEmpty("workspace_id", args.WorkspaceID, "file_path", args.FilePath, "table_name", args.TableName); err != nil {
 		return nil, err
-	}
-	if args.WorkspaceID == "" || args.FilePath == "" || args.TableName == "" {
-		return nil, toolerr.New(toolerr.CodeMissingArgument,
-			"workspace_id, file_path, and table_name are required")
 	}
 	if err := validateTableName(args.TableName); err != nil {
 		return nil, err
@@ -41,7 +37,7 @@ func LoadFromWork(ctx context.Context, mgr *workspace.Manager, cfg *config.Confi
 	// Contract: file_path must be a container-absolute path under /work/.
 	// (Use load_data if you have a host absolute path instead.)
 	if !strings.HasPrefix(args.FilePath, "/work/") {
-		return nil, toolerr.Newf(toolerr.CodeInvalidArguments,
+		return nil, mcptool.Errorf(toolerr.CodeInvalidArguments,
 			"file_path must start with /work/ (got %q); use load_data for host paths",
 			args.FilePath)
 	}
@@ -64,7 +60,7 @@ func LoadFromWork(ctx context.Context, mgr *workspace.Manager, cfg *config.Confi
 	full := filepath.Clean(filepath.Join(cleanedHWD, sub))
 	rel, rerr := filepath.Rel(cleanedHWD, full)
 	if rerr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
-		return nil, toolerr.Newf(toolerr.CodeInvalidArguments,
+		return nil, mcptool.Errorf(toolerr.CodeInvalidArguments,
 			"path escapes /work: %q", args.FilePath)
 	}
 

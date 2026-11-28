@@ -1,99 +1,30 @@
 package tools
 
 import (
-	"bytes"
-	"encoding/json"
-	"reflect"
-	"strings"
+	"github.com/nlink-jp/mcptool"
 
 	"github.com/nlink-jp/data-toolbox-mcp/internal/toolerr"
 )
 
-// decodeArgs decodes a tool's arguments strictly (organization ADR-021 §4):
-// an argument the tool does not declare is refused by name, and so is a
-// declared one spelt in another case. The schemas say additionalProperties:
-// false, but a client that does not check the schema sends a typo anyway, and
-// json.Unmarshal dropped it silently — a misspelt work_dir read as an absent
-// one. Omitted or null arguments mean none.
-func decodeArgs(raw json.RawMessage, into any) error {
-	raw = bytes.TrimSpace(raw)
-	if len(raw) == 0 || string(raw) == "null" {
-		raw = []byte("{}")
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(into); err != nil {
-		return toolerr.Newf(toolerr.CodeInvalidArguments, "invalid arguments: %v", err)
-	}
-	// encoding/json matches names case-insensitively; the schema does not.
-	var names map[string]json.RawMessage
-	if json.Unmarshal(raw, &names) == nil {
-		declared := argNames(into)
-		for n := range names {
-			if !declared(n) {
-				return toolerr.Newf(toolerr.CodeInvalidArguments, "invalid arguments: json: unknown field %q", n)
-			}
+// Arguments are decoded by mcptool before a tool runs (ADR-0014): an
+// undeclared name, one in another case or of the wrong type is refused as
+// invalid_arguments, and a required one absent or null as missing_argument,
+// each naming the argument. What mcptool's "required" cannot see — a present
+// but empty value — is refused here, as an argument error naming it.
+
+// firstEmpty refuses the first of the name/value pairs whose value is
+// empty, as invalid_arguments naming it; nil when none is. A caller that also
+// refuses white space passes the value trimmed (query_data's sql).
+func firstEmpty(pairs ...string) error {
+	for i := 0; i+1 < len(pairs); i += 2 {
+		if pairs[i+1] == "" {
+			return emptyArg(pairs[i])
 		}
 	}
 	return nil
 }
 
-// argNames reports whether a name is an argument the decode target declares,
-// spelt as declared. A field with an explicit json name accepts that name
-// exactly; a field without one is matched as encoding/json matches it (any
-// case), since no spelling is declared for it; an embedded struct's fields
-// count as the target's own; "-" fields are not arguments. A target that is
-// not a struct (a map, say) declares no names, so every name passes here and
-// is left to the decoder.
-func argNames(into any) func(string) bool {
-	t := reflect.TypeOf(into)
-	for t != nil && t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
-	if t == nil || t.Kind() != reflect.Struct {
-		return func(string) bool { return true }
-	}
-	exact := map[string]bool{}
-	var loose []string
-	var walk func(reflect.Type)
-	walk = func(t reflect.Type) {
-		for i := 0; i < t.NumField(); i++ {
-			f := t.Field(i)
-			tag := f.Tag.Get("json")
-			if tag == "-" {
-				continue
-			}
-			name, _, _ := strings.Cut(tag, ",")
-			if f.Anonymous && name == "" {
-				ft := f.Type
-				for ft.Kind() == reflect.Pointer {
-					ft = ft.Elem()
-				}
-				if ft.Kind() == reflect.Struct {
-					walk(ft)
-					continue
-				}
-			}
-			if !f.IsExported() {
-				continue
-			}
-			if name == "" {
-				loose = append(loose, f.Name)
-			} else {
-				exact[name] = true
-			}
-		}
-	}
-	walk(t)
-	return func(n string) bool {
-		if exact[n] {
-			return true
-		}
-		for _, l := range loose {
-			if strings.EqualFold(l, n) {
-				return true
-			}
-		}
-		return false
-	}
+// emptyArg refuses the argument name for holding nothing.
+func emptyArg(name string) error {
+	return mcptool.NewError(toolerr.CodeInvalidArguments, name+" must not be empty").With("argument", name)
 }

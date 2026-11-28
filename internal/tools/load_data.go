@@ -2,11 +2,12 @@ package tools
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+
+	"github.com/nlink-jp/mcptool"
 
 	"github.com/nlink-jp/data-toolbox-mcp/internal/config"
 	"github.com/nlink-jp/data-toolbox-mcp/internal/toolerr"
@@ -29,14 +30,9 @@ type LoadDataResult struct {
 // LoadData implements the load_data MCP tool. Host file → workspace ingest.
 // Uses ResolveInput for the blacklist floor; the reader, script, and
 // result-parsing logic is shared with load_from_work via load_helpers.go.
-func LoadData(ctx context.Context, mgr *workspace.Manager, cfg *config.Config, rawArgs json.RawMessage) (any, error) {
-	var args loadDataArgs
-	if err := decodeArgs(rawArgs, &args); err != nil {
+func LoadData(ctx context.Context, mgr *workspace.Manager, cfg *config.Config, args loadDataArgs) (any, error) {
+	if err := firstEmpty("workspace_id", args.WorkspaceID, "file_path", args.FilePath, "table_name", args.TableName); err != nil {
 		return nil, err
-	}
-	if args.WorkspaceID == "" || args.FilePath == "" || args.TableName == "" {
-		return nil, toolerr.New(toolerr.CodeMissingArgument,
-			"workspace_id, file_path, and table_name are required")
 	}
 	if err := validateTableName(args.TableName); err != nil {
 		return nil, err
@@ -77,11 +73,11 @@ func LoadData(ctx context.Context, mgr *workspace.Manager, cfg *config.Config, r
 func stageUpload(workDir, id, src string) error {
 	in, err := os.Open(src)
 	if err != nil {
-		return toolerr.Newf(toolerr.CodeWorkspaceFailed, "copy host file: %v", err)
+		return mcptool.Errorf(toolerr.CodeWorkspaceFailed, "copy host file: %v", err)
 	}
 	defer func() { _ = in.Close() }()
 	if err := writeInWork(workDir, id, "_upload", filepath.Base(src), in); err != nil {
-		return toolerr.Newf(toolerr.CodeWorkspaceFailed, "copy host file: %v", err)
+		return mcptool.Errorf(toolerr.CodeWorkspaceFailed, "copy host file: %v", err)
 	}
 	return nil
 }
@@ -129,21 +125,21 @@ func writeInWork(workDir, id, dir, name string, content io.Reader) error {
 }
 
 // wrapWorkspaceErr surfaces ValidateID/Ensure errors with a structured code.
-// ValidateID already returns a *toolerr.Error so pass through. Other errors
+// ValidateID already returns a *mcptool.Error so pass through. Other errors
 // (Podman failure, etc.) are wrapped under workspace_failed.
 func wrapWorkspaceErr(err error) error {
-	var te *toolerr.Error
+	var te *mcptool.Error
 	if asToolerr(err, &te) {
 		return te
 	}
-	return toolerr.Newf(toolerr.CodeWorkspaceFailed, "workspace error: %v", err)
+	return mcptool.Errorf(toolerr.CodeWorkspaceFailed, "workspace error: %v", err)
 }
 
 // asToolerr is a small inlined errors.As wrapper to avoid importing errors in
 // every site that just wants to narrow.
-func asToolerr(err error, dst **toolerr.Error) bool {
+func asToolerr(err error, dst **mcptool.Error) bool {
 	for err != nil {
-		if te, ok := err.(*toolerr.Error); ok {
+		if te, ok := err.(*mcptool.Error); ok {
 			*dst = te
 			return true
 		}

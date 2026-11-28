@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The MCP tools run on the organization's tool-conventions module,
+  nlink-jp/mcptool** (ADR-0014, organization ADR-031): `internal/mcpserver`,
+  `internal/transport`, `internal/workdir` and `decodeArgs` are gone, and
+  `internal/toolerr` keeps only its codes. What a client sees:
+  - An unknown or wrong-typed argument is worded `unknown argument "…"` /
+    `argument "…" must be …` (was `invalid arguments: json: unknown field
+    "…"`), with the argument in `details.argument`; the code is still
+    `invalid_arguments`. A required argument left out is `missing_argument`
+    with `details.argument`.
+  - **An empty value** (`workspace_id`, `file_path`, `table_name`, `code`, a
+    blank `sql`) or an empty `paths` is `invalid_arguments` naming the
+    argument, where it was `missing_argument` ("workspace_id and sql are
+    required" and the like).
+  - `<`, `>` and `&` in results arrive unescaped (a row value's `&` no longer
+    arrives as `\u0026`). The values are the same.
+  - With several problems in one call, the first one reported may change
+    (unknown → missing → type).
+  - An error without a code is `internal_error` JSON instead of plain text,
+    and a result that cannot be encoded is an `internal_error` result instead
+    of a protocol error.
+  - A work directory named only in the request's `_meta`
+    (`jp.nlink/work_dir`, organization ADR-021 §2) is used when the
+    `work_dir` argument is left out, as before (mcptool v0.1.4).
+
 ## [0.9.0] - 2026-11-28
 
 ### Added

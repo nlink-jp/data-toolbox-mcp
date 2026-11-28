@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/nlink-jp/mcptool"
+
 	"github.com/nlink-jp/data-toolbox-mcp/internal/config"
 	"github.com/nlink-jp/data-toolbox-mcp/internal/toolerr"
 	"github.com/nlink-jp/data-toolbox-mcp/internal/workspace"
@@ -19,12 +21,12 @@ var tableNamePattern = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
 
 // ErrInvalidTableName is the sentinel for invalid `table_name` arguments.
 // errors.Is matches by Code (toolerr.CodeInvalidTableName).
-var ErrInvalidTableName = toolerr.New(toolerr.CodeInvalidTableName, "invalid table_name")
+var ErrInvalidTableName = mcptool.NewError(toolerr.CodeInvalidTableName, "invalid table_name")
 
 // validateTableName returns a structured error if name violates the rule.
 func validateTableName(name string) error {
 	if !tableNamePattern.MatchString(name) {
-		return toolerr.Newf(toolerr.CodeInvalidTableName,
+		return mcptool.Errorf(toolerr.CodeInvalidTableName,
 			"invalid table_name %q: must match ^[a-zA-Z_][a-zA-Z0-9_]*$", name)
 	}
 	return nil
@@ -75,10 +77,10 @@ func runLoadScript(ctx context.Context, mgr *workspace.Manager, w *workspace.Wor
 	script := buildLoadScript(tableName, readerFn, containerPath)
 	res, err := execScript(ctx, mgr, w, cfg, prefix, script)
 	if err != nil {
-		return LoadDataResult{}, toolerr.Newf(toolerr.CodeContainerFailed, "podman exec: %v", err)
+		return LoadDataResult{}, mcptool.Errorf(toolerr.CodeContainerFailed, "podman exec: %v", err)
 	}
 	if res.ExitCode != 0 {
-		return LoadDataResult{}, toolerr.Newf(toolerr.CodeScriptFailed,
+		return LoadDataResult{}, mcptool.Errorf(toolerr.CodeScriptFailed,
 			"%s script failed (exit %d): %s", prefix, res.ExitCode, strings.TrimSpace(string(res.Stderr))).
 			WithDetails(map[string]any{
 				"exit_code": res.ExitCode,
@@ -87,7 +89,7 @@ func runLoadScript(ctx context.Context, mgr *workspace.Manager, w *workspace.Wor
 	}
 	var out LoadDataResult
 	if err := json.Unmarshal(res.Stdout, &out); err != nil {
-		return LoadDataResult{}, toolerr.Newf(toolerr.CodeScriptOutputParse,
+		return LoadDataResult{}, mcptool.Errorf(toolerr.CodeScriptOutputParse,
 			"parse python output: %v", err).WithDetails(map[string]any{
 			"stdout": string(res.Stdout),
 			"stderr": string(res.Stderr),

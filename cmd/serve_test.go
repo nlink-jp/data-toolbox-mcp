@@ -6,20 +6,18 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/nlink-jp/mcp"
-	"github.com/nlink-jp/mcp/client"
+	"github.com/nlink-jp/mcptool/tooltest"
+
+	"github.com/nlink-jp/mcptool"
 
 	"github.com/nlink-jp/data-toolbox-mcp/internal/config"
 	"github.com/nlink-jp/data-toolbox-mcp/internal/toolerr"
 	"github.com/nlink-jp/data-toolbox-mcp/internal/tools"
-	"github.com/nlink-jp/data-toolbox-mcp/internal/transport"
 	"github.com/nlink-jp/data-toolbox-mcp/internal/workspace"
 )
 
@@ -31,32 +29,20 @@ func TestServedServerAnswersInitializeWithTheInstructions(t *testing.T) {
 	if tools.Instructions == "" {
 		t.Fatal("tools.Instructions is empty; there is nothing to wire")
 	}
-	inR, inW := io.Pipe()
-	outR, outW := io.Pipe()
 	cfg := config.Default()
-	srv := newServer(transport.NewStdioTransport(inR, outW), nil,
-		workspace.NewManager(cfg, workspace.NewPodmanClient(), tools.WorkspaceCheck), cfg)
-	if len(srv.Tools()) == 0 {
-		t.Error("the served server registers no tools")
+	mgr := workspace.NewManager(cfg, workspace.NewPodmanClient(), tools.WorkspaceCheck)
+	build := func(t testing.TB) *mcptool.Server {
+		srv, err := newServer(nil, mgr, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(srv.Tools()) == 0 {
+			t.Error("the served server registers no tools")
+		}
+		return srv
 	}
-	done := make(chan error, 1)
-	go func() { done <- srv.Serve(context.Background()); _ = outW.Close() }()
-	conn, err := client.NewLineConn(outR, inW, func() { _ = inW.Close() }, client.LineOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	cl, err := client.Open(ctx, conn, client.Options{Client: mcp.Implementation{Name: "test", Version: "0"}})
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	if got := cl.Instructions(); got != tools.Instructions {
+	if got := tooltest.Open(t, build).Instructions(); got != tools.Instructions {
 		t.Errorf("the served server carries instructions %q, want tools.Instructions", got)
-	}
-	_ = cl.Close()
-	if err := <-done; err != nil {
-		t.Fatalf("serve: %v", err)
 	}
 }
 
@@ -75,7 +61,7 @@ func TestServeBuildsItsServerOnlyThroughNewServer(t *testing.T) {
 		t.Fatal("parsed no packages; the test is watching nothing")
 	}
 
-	constructedIn := map[string]int{} // enclosing function -> mcpserver.New calls
+	constructedIn := map[string]int{} // enclosing function -> mcptool.New calls
 	runServeCallsNewServer := false
 	for _, pkg := range pkgs {
 		for _, file := range pkg.Files {
@@ -91,7 +77,7 @@ func TestServeBuildsItsServerOnlyThroughNewServer(t *testing.T) {
 					}
 					switch f := call.Fun.(type) {
 					case *ast.SelectorExpr:
-						if x, ok := f.X.(*ast.Ident); ok && x.Name == "mcpserver" && f.Sel.Name == "New" {
+						if x, ok := f.X.(*ast.Ident); ok && x.Name == "mcptool" && f.Sel.Name == "New" {
 							constructedIn[fn.Name.Name]++
 						}
 					case *ast.Ident:
@@ -106,11 +92,11 @@ func TestServeBuildsItsServerOnlyThroughNewServer(t *testing.T) {
 	}
 
 	if constructedIn["newServer"] == 0 {
-		t.Error("newServer does not call mcpserver.New; the construction point moved and this test guards nothing")
+		t.Error("newServer does not call mcptool.New; the construction point moved and this test guards nothing")
 	}
 	for fn, n := range constructedIn {
 		if fn != "newServer" {
-			t.Errorf("%s calls mcpserver.New %d time(s); only newServer may, or that server "+
+			t.Errorf("%s calls mcptool.New %d time(s); only newServer may, or that server "+
 				"is served without the initialize instructions", fn, n)
 		}
 	}
@@ -133,7 +119,7 @@ func TestTheServersWorkspaceManagerJudgesWorkspaceDirectories(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := newWorkspaceManager(config.Default())
-	var te *toolerr.Error
+	var te *mcptool.Error
 	if _, err := m.PreviewDelete(context.Background(), cfgDir, "gh"); !errors.As(err, &te) || te.Code != toolerr.CodeWorkDirDenied {
 		t.Errorf("PreviewDelete(~/.config, gh) = %v, want %s", err, toolerr.CodeWorkDirDenied)
 	}

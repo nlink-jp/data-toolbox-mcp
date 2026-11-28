@@ -3,16 +3,25 @@ package tools
 import (
 	"context"
 
+	"github.com/nlink-jp/mcptool/workdir"
+	"github.com/nlink-jp/pathguard"
+	pgwd "github.com/nlink-jp/pathguard/workdir"
+
 	"github.com/nlink-jp/data-toolbox-mcp/internal/config"
-	"github.com/nlink-jp/data-toolbox-mcp/internal/workdir"
 )
+
+// requiredHint is this server's sentence for work_dir_required: why the
+// directory has to be one the caller can read back.
+const requiredHint = "Results come back as paths, and a path you cannot open is worth nothing."
 
 // resolveWorkDir resolves and validates the caller's work directory for one
 // call: the `work_dir` argument, else the runtime hint in the request's
-// `_meta`, else an error (organization ADR-021 §2).
+// `_meta`, else an error (organization ADR-021 §2). The judgement is
+// nlink-jp/pathguard's, carried onto the request and the tool error by
+// nlink-jp/mcptool/workdir (ADR-0014).
 //
 // Every tool goes through here. That is the point: eight tools each building
-// their own `workdir.Resolver{}` is eight places to forget what the resolver
+// their own resolver is eight places to forget what the resolver
 // has to refuse, and all eight had forgotten. A tool added later cannot,
 // because there is nothing for it to construct — and a zero Resolver now
 // refuses every call rather than protecting nothing.
@@ -36,7 +45,11 @@ func WorkspaceCheck(dir string) error { return workDirResolver().CheckBeneath(di
 // `delete_workspace` would remove a subtree of it — all on a model's say-so,
 // against the file that sets this server's own container limits.
 func workDirResolver() workdir.Resolver {
-	return workdir.NewResolver(serverOwnedDirs()...)
+	var protected []pathguard.Place
+	for _, d := range serverOwnedDirs() {
+		protected = append(protected, pathguard.ServerDir(d, ""))
+	}
+	return workdir.New(pgwd.Options{Protected: protected, RequiredHint: requiredHint})
 }
 
 // serverOwnedDirs lists this server's own config and state directories.

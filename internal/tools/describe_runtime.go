@@ -2,7 +2,6 @@ package tools
 
 import (
 	"context"
-	"encoding/json"
 
 	"github.com/nlink-jp/data-toolbox-mcp/internal/config"
 	"github.com/nlink-jp/data-toolbox-mcp/internal/runtime"
@@ -28,11 +27,7 @@ type DescribeRuntimeResult struct {
 // DescribeRuntime implements the describe_runtime MCP tool (ADR-0006).
 // Returns the static manifest plus the live network setting from config.
 // No workspace is ensured, no podman call is made — pure metadata.
-func DescribeRuntime(_ context.Context, _ *workspace.Manager, cfg *config.Config, rawArgs json.RawMessage) (any, error) {
-	// No arguments — which still means "none", not "any".
-	if err := decodeArgs(rawArgs, &struct{}{}); err != nil {
-		return nil, err
-	}
+func DescribeRuntime(_ context.Context, _ *workspace.Manager, cfg *config.Config) (any, error) {
 	m := runtime.Default
 	// Honor a user-overridden container image from config.
 	if cfg.Container.Image != "" {

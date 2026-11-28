@@ -2,8 +2,9 @@ package tools
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
+
+	"github.com/nlink-jp/mcptool"
 
 	"github.com/nlink-jp/data-toolbox-mcp/internal/config"
 	"github.com/nlink-jp/data-toolbox-mcp/internal/toolerr"
@@ -40,13 +41,9 @@ type DeleteWorkspaceDryRunResult struct {
 // DeleteWorkspace implements the delete_workspace MCP tool (ADR-0006 + ADR-0010).
 // Default dry_run=false: removes the container (if any) and wipes on-disk state.
 // dry_run=true: returns a preview without acting.
-func DeleteWorkspace(ctx context.Context, mgr *workspace.Manager, _ *config.Config, rawArgs json.RawMessage) (any, error) {
-	var args deleteWorkspaceArgs
-	if err := decodeArgs(rawArgs, &args); err != nil {
+func DeleteWorkspace(ctx context.Context, mgr *workspace.Manager, _ *config.Config, args deleteWorkspaceArgs) (any, error) {
+	if err := firstEmpty("workspace_id", args.WorkspaceID); err != nil {
 		return nil, err
-	}
-	if args.WorkspaceID == "" {
-		return nil, toolerr.New(toolerr.CodeMissingArgument, "workspace_id is required")
 	}
 	workDir, err := resolveWorkDir(ctx, args.WorkDir)
 	if err != nil {
@@ -56,11 +53,11 @@ func DeleteWorkspace(ctx context.Context, mgr *workspace.Manager, _ *config.Conf
 	if args.DryRun {
 		preview, err := mgr.PreviewDelete(ctx, workDir, args.WorkspaceID)
 		if err != nil {
-			var te *toolerr.Error
+			var te *mcptool.Error
 			if errors.As(err, &te) {
 				return nil, te
 			}
-			return nil, toolerr.Newf(toolerr.CodeWorkspaceFailed, "preview delete: %v", err)
+			return nil, mcptool.Errorf(toolerr.CodeWorkspaceFailed, "preview delete: %v", err)
 		}
 		return DeleteWorkspaceDryRunResult{
 			WouldDelete:    true,
@@ -77,11 +74,11 @@ func DeleteWorkspace(ctx context.Context, mgr *workspace.Manager, _ *config.Conf
 	}
 
 	if err := mgr.Delete(ctx, workDir, args.WorkspaceID); err != nil {
-		var te *toolerr.Error
+		var te *mcptool.Error
 		if errors.As(err, &te) {
 			return nil, te
 		}
-		return nil, toolerr.Newf(toolerr.CodeWorkspaceFailed, "delete workspace: %v", err)
+		return nil, mcptool.Errorf(toolerr.CodeWorkspaceFailed, "delete workspace: %v", err)
 	}
 	return DeleteWorkspaceResult{Deleted: true, WorkspaceID: args.WorkspaceID}, nil
 }

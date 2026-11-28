@@ -2,7 +2,8 @@ package tools
 
 import (
 	"context"
-	"encoding/json"
+
+	"github.com/nlink-jp/mcptool"
 
 	"github.com/nlink-jp/data-toolbox-mcp/internal/config"
 	"github.com/nlink-jp/data-toolbox-mcp/internal/toolerr"
@@ -22,18 +23,14 @@ type listWorkspacesArgs struct {
 // ListWorkspaces implements the list_workspaces MCP tool (ADR-0006).
 // It returns every workspace whose disk state is present under the caller's
 // work_dir, with its last_used time and current container_state.
-func ListWorkspaces(ctx context.Context, mgr *workspace.Manager, _ *config.Config, rawArgs json.RawMessage) (any, error) {
-	var args listWorkspacesArgs
-	if err := decodeArgs(rawArgs, &args); err != nil {
-		return nil, err
-	}
+func ListWorkspaces(ctx context.Context, mgr *workspace.Manager, _ *config.Config, args listWorkspacesArgs) (any, error) {
 	workDir, err := resolveWorkDir(ctx, args.WorkDir)
 	if err != nil {
 		return nil, err
 	}
 	infos, err := mgr.List(ctx, workDir)
 	if err != nil {
-		return nil, toolerr.Newf(toolerr.CodeWorkspaceFailed, "list workspaces: %v", err)
+		return nil, mcptool.Errorf(toolerr.CodeWorkspaceFailed, "list workspaces: %v", err)
 	}
 	return ListWorkspacesResult{Workspaces: infos}, nil
 }
