@@ -22,7 +22,7 @@ data-toolbox-mcp は家系 C の参照実装である（mcptool の移行の方�
 
 ## Decision
 
-mcptool の移行の方針（`docs/ja/migration.ja.md`、v0.1.3 と 2026-11-28 の改訂）に従う。このリポに当てはまる項目は次のとおり。
+mcptool の移行の方針（`docs/ja/migration.ja.md`、v0.1.4 まで）に従う。このリポに当てはまる項目は次のとおり。
 
 1. **消すもの（方針 §1）**: `internal/mcpserver`・`internal/transport`・`internal/workdir`・`decodeArgs`。`internal/toolerr` はコードの定数だけの包みにする。エラーは `mcptool.NewError`・`Errorf`・`WithDetails` で作る。
 2. **ツールの登録（方針 §2.1）**:
@@ -41,7 +41,7 @@ mcptool の移行の方針（`docs/ja/migration.ja.md`、v0.1.3 と 2026-11-28 �
    - `tooltest.ProbeMatrix` を 1 本と、`tooltest.SchemaContract` を 1 本置く。パスを返すツールを名指しする（どれも `work_dir` を必須にしている）。
    - 引数の誤りのコードは丸ごと比べ、ハンドラの中の検査は 1 つずつ `details.argument` まで押さえる。
    - 移行の前後は `mcpsnap` で突き合わせる。前の記録は v0.9.0（いま入っている版）で取る。
-8. **依存**: `github.com/nlink-jp/mcptool` v0.1.3 を足す（下限は v0.1.1。ADR-031 §3）。
+8. **依存**: `github.com/nlink-jp/mcptool` v0.1.4 を足す。`work_dir` を取るサーバの下限は v0.1.4 である（ADR-031 §3）。v0.1.3 までは、必須の `work_dir` を `_meta` だけで渡す呼び出し（組織 ADR-021 §2。gem-agent・lagent の道）を `missing_argument` で断っていた。この移行で見つけ、mcptool で直した。どのツールも作業ディレクトリを `resolveWorkDir`（`Resolve`）で得ており、引数の欄を直に使わない。
 9. **版**: minor を上げる（v0.10.0）。
 
 ## 外から見える変化（mcptool の詳細設計 §5.1 から）
@@ -74,6 +74,6 @@ mcptool の移行の方針（`docs/ja/migration.ja.md`、v0.1.3 と 2026-11-28 �
 ## References
 
 - 組織 ADR-031、ADR-030、ADR-021 §4・§9
-- nlink-jp/mcptool v0.1.3: `docs/ja/migration.ja.md`、`docs/ja/design.ja.md` §5.1
+- nlink-jp/mcptool v0.1.4: `docs/ja/migration.ja.md`、`docs/ja/design.ja.md` §2.3・§5.1
 - ADR-0011（work_dir の契約）、ADR-0012（pathguard）、ADR-0013
 - issue nlink-jp/data-toolbox-mcp#2

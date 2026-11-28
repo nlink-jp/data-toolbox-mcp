@@ -24,7 +24,7 @@ data-toolbox-mcp is family C's reference migration (mcptool's migration policy �
 
 ## Decision
 
-This follows mcptool's migration policy (`docs/en/migration.md`, v0.1.3 and the 2026-11-28 amendments). What applies here:
+This follows mcptool's migration policy (`docs/en/migration.md`, up to v0.1.4). What applies here:
 
 1. **What goes (policy §1)**: `internal/mcpserver`, `internal/transport`, `internal/workdir` and `decodeArgs`. `internal/toolerr` becomes a package of code constants only; errors are made with `mcptool.NewError`, `Errorf` and `WithDetails`.
 2. **Registering tools (policy §2.1)**:
@@ -43,7 +43,7 @@ This follows mcptool's migration policy (`docs/en/migration.md`, v0.1.3 and the 
    - one `tooltest.ProbeMatrix` and one `tooltest.SchemaContract`, naming the tools that return a path (each requires `work_dir`);
    - argument error codes are compared whole, and each check inside a handler is pinned down to `details.argument`;
    - before and after are compared with `mcpsnap`; the before record is v0.9.0 (the installed version).
-8. **Dependency**: `github.com/nlink-jp/mcptool` v0.1.3 (the floor is v0.1.1, ADR-031 §3).
+8. **Dependency**: `github.com/nlink-jp/mcptool` v0.1.4, the floor for a server taking `work_dir` (ADR-031 §3). Up to v0.1.3 a call naming a required `work_dir` only in `_meta` (organization ADR-021 §2, the gem-agent and lagent channel) was refused as `missing_argument`; this migration found it, and mcptool fixed it. Every tool gets its work directory through `resolveWorkDir` (`Resolve`), never from the argument field directly.
 9. **Version**: a minor bump (v0.10.0).
 
 ## Changes clients will see (from mcptool's design §5.1)
@@ -76,6 +76,6 @@ These changes share one commit: each follows from swapping the shell for mcptool
 ## References
 
 - Organization ADR-031, ADR-030, ADR-021 §4 and §9
-- nlink-jp/mcptool v0.1.3: `docs/en/migration.md`, `docs/en/design.md` §5.1
+- nlink-jp/mcptool v0.1.4: `docs/en/migration.md`, `docs/en/design.md` §2.3 and §5.1
 - ADR-0011 (the work-dir contract), ADR-0012 (pathguard), ADR-0013
 - Issue nlink-jp/data-toolbox-mcp#2
