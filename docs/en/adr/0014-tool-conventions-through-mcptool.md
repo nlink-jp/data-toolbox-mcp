@@ -54,7 +54,7 @@ This follows mcptool's migration policy (`docs/en/migration.md`, up to v0.1.5). 
 - With several problems in one call, the first one reported may change (unknown → missing → type).
 - An error without a code returned by a handler becomes `internal_error` JSON instead of plain text, and a result that cannot be encoded becomes an `internal_error` result instead of a protocol error (-32603).
 - A call with `work_dir` in neither the arguments nor `_meta` is `work_dir_required` (with this server's sentence), as today.
-- Signals at the end: `serve.Run` stops taking signals as soon as `Serve` returns, so a second Ctrl+C can cut short `stop_on_exit`'s cleanup (stopping containers) after the first; until now the second was not taken until the cleanup finished. This follows mcptool's rule (a way out of a cleanup that hangs). Containers are named per workspace, so the next start finds them and reuses or cleans them up.
+- Signals at the end: `serve.Run` stops taking signals as soon as `Serve` returns, so a second Ctrl+C can cut short `stop_on_exit`'s cleanup (stopping containers) after the first; until now the second was not taken until the cleanup finished. This follows mcptool's rule (a way out of a cleanup that hangs). A container the cut cleanup did not stop keeps running: nothing looks for it at start. It is reattached when the same `work_dir` and `workspace_id` are used again, or stays until `delete_workspace` (or `podman`) removes it.
 
 These changes share one commit: each follows from swapping the shell for mcptool, and none can be had without the others.
 
