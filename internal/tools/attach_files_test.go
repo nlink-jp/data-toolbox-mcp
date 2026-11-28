@@ -127,7 +127,7 @@ func TestAttachFiles_RejectsPathTraversal(t *testing.T) {
 			wsID:  "wsA",
 			paths: []string{p},
 		}.args())
-		// /etc/passwd: rejected at resolveWorkPath → still returns RawResult with rejected note
+		// /etc/passwd: rejected at resolveWorkPath → still returns blocks with a rejected note
 		// (We don't error the whole call; per-file rejection lives inside the result.)
 		_ = err
 	}

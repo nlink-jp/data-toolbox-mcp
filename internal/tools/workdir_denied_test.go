@@ -19,7 +19,7 @@ import (
 // The layer these tests observe is resolveWorkDir — the single function every
 // tool in this package calls to turn a `work_dir` argument into a validated
 // directory, denied list and all. The resolver's own denial mechanics are
-// covered a layer below, in internal/workdir. A test that built its own
+// covered a layer below, in nlink-jp/pathguard and mcptool/workdir. A test that built its own
 // Resolver{Denied: ...} would prove the mechanism and keep passing with the
 // wiring deleted, which is the defect this file exists to catch: eight tools
 // each wrote `workdir.Resolver{}` and all eight ran with an empty Denied.

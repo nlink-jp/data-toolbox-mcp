@@ -184,8 +184,8 @@ dry_run = false は不可逆。MCP クライアント側のユーザー承認に
    - .csv/.json/.md/... → text content block (size 上限超過時は head + tail 省略)
    - その他 → metadata-only text block (host path + size + sha256)
 4. 単体 max_single_size_bytes / 合計 max_total_size_bytes (config) を超えるものは metadata-only に降格
-5. MCP content 配列を組み立て、mcpserver.RawResult として handleToolsCall に返す
-6. handleToolsCall は RawResult なら content をそのまま使う (通常ツールは JSON.Marshal して single text)
+5. MCP content のブロックを組み立て (attachBlocks)、mcptool.Blocks として返す (ADR-0014)
+6. mcptool はブロックをそのまま送る (通常ツールは JSON.Marshal して single text)
 ```
 
 Ensure 不要 (Podman exec しない、ホストファイル読み出しのみ)。LLM が `execute_code` で生成した plot 等を「Claude Desktop のフォルダ接続なしでもインライン表示」する用途。
