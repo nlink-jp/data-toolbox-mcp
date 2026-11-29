@@ -8,6 +8,8 @@
 | Decision makers | nlink-jp maintainers |
 | Triggered by | 組織 ADR-030（MCP の実装は新旧両方の時代を話し、プロトコル層は nlink-jp/mcp だけから取る）。issue nlink-jp/data-toolbox-mcp#1 |
 
+> 追記（2026-11-29）: ここに出てくる `decodeArgs`・`internal/mcpserver`・`internal/transport`・`toolerr.Error` は、ADR-0014（nlink-jp/mcptool への移行、組織 ADR-031）で mcptool に替わった。ツールの登録・引数の読み取り・誤り・起動は mcptool が受け持つ。この ADR の決定そのものは変わらない。
+
 ## Context
 
 `internal/mcpserver`・`internal/transport`・`internal/jsonrpc` は、手書きの stdio MCP サーバだった。版は固定の

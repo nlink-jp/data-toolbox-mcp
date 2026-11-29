@@ -7,6 +7,8 @@
 
 ---
 
+> 追記（2026-11-29）: ここに出てくる `internal/toolerr` は、ADR-0014（nlink-jp/mcptool への移行、組織 ADR-031）で mcptool に替わった。誤りの型は `mcptool.Error` で、`internal/toolerr` にはコードの定数だけが残る。この ADR の決定そのものは変わらない。
+
 ## Context
 
 v0.3.0 Claude Desktop 実機検証で LLM 自身が「優先度高」とした 2 項目 (`attach_files` + `load_from_work`) は実装済みで「コアの実用ループ」は閉じた。残ったのは「あれば便利」レベルの細かい摩擦 5 件:

@@ -7,6 +7,8 @@
 
 ---
 
+> 追記（2026-11-29）: ここに出てくる `internal/mcpserver` は、ADR-0014（nlink-jp/mcptool への移行、組織 ADR-031）で mcptool に替わった。ツールの登録・引数の読み取り・誤り・起動は mcptool が受け持つ。この ADR の決定そのものは変わらない。
+
 ## Context
 
 v0.2.1 で `host_work_dir` を `execute_code` / `list_workspaces` 戻り値に追加したことで、LLM は生成 artifact の **ホスト側絶対パス** をユーザーに案内できるようになった。しかし Claude Desktop 実機検証 (2026-06-06) で次の摩擦が判明:

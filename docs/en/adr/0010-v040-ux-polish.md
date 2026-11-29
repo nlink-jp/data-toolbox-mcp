@@ -7,6 +7,8 @@
 
 ---
 
+> Note (2026-11-29): `internal/toolerr` named here was replaced by nlink-jp/mcptool in ADR-0014 (organization ADR-031): the error type is `mcptool.Error`, and `internal/toolerr` keeps only the code constants. This record's decision itself stands.
+
 ## Context
 
 The two items the LLM itself flagged as "highest impact" during the v0.3.0 Claude Desktop verification (`attach_files` + `load_from_work`) are shipped, closing the core practical loop. What remains is a set of "would be nice" frictions:

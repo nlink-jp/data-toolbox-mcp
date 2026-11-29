@@ -7,6 +7,8 @@
 
 ---
 
+> 追記（2026-11-29）: ここに出てくる `internal/transport` は、ADR-0014（nlink-jp/mcptool への移行、組織 ADR-031）で mcptool に替わった。ツールの登録・引数の読み取り・誤り・起動は mcptool が受け持つ。この ADR の決定そのものは変わらない。
+
 ## Context
 
 MCP プロトコルは複数のトランスポートをサポートする:

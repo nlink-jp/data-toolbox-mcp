@@ -7,6 +7,8 @@
 
 ---
 
+> Note (2026-11-29): `internal/transport` named here was replaced by nlink-jp/mcptool in ADR-0014 (organization ADR-031): tool registration, argument decoding, errors and serving are mcptool's. This record's decision itself stands.
+
 ## Context
 
 The MCP protocol supports multiple transports:

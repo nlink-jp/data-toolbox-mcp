@@ -7,6 +7,8 @@
 
 ---
 
+> Note (2026-11-29): `internal/mcpserver` named here was replaced by nlink-jp/mcptool in ADR-0014 (organization ADR-031): tool registration, argument decoding, errors and serving are mcptool's. This record's decision itself stands.
+
 ## Context
 
 In v0.2.1 we added `host_work_dir` to the `execute_code` and `list_workspaces` results so the LLM could tell the user the **absolute host path** of generated artifacts. Real-machine verification on 2026-06-06 (Claude Desktop) surfaced a remaining friction:

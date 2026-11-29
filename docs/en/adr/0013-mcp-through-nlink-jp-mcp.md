@@ -8,6 +8,8 @@
 | Decision makers | nlink-jp maintainers |
 | Triggered by | Organization ADR-030 (every MCP implementation speaks both eras and takes its protocol layer only from nlink-jp/mcp); issue nlink-jp/data-toolbox-mcp#1 |
 
+> Note (2026-11-29): `decodeArgs`, `internal/mcpserver`, `internal/transport`, `toolerr.Error` named here were replaced by nlink-jp/mcptool in ADR-0014 (organization ADR-031): tool registration, argument decoding, errors and serving are mcptool's. This record's decision itself stands.
+
 ## Context
 
 `internal/mcpserver`, `internal/transport` and `internal/jsonrpc` were a hand-written stdio MCP server, fixed at
