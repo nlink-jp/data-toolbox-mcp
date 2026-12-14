@@ -77,8 +77,12 @@ func (m *Manager) Owner(ctx context.Context) (*Owner, error) {
 		return nil, nil
 	}
 	m.ownerOnce.Do(func() {
+		// Its own ctx: the answer is kept for the life of the process, and a
+		// cancelled first call must not leave every later container unlabelled.
+		octx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stateCheckTimeout)
+		defer cancel()
 		pid := os.Getpid()
-		started, found, err := m.procs.Started(ctx, pid)
+		started, found, err := m.procs.Started(octx, pid)
 		switch {
 		case err != nil:
 			m.ownerErr = err
@@ -158,7 +162,10 @@ func (m *Manager) Ensure(ctx context.Context, workDir, id string) (*Workspace, e
 	if containerID == "" {
 		// A call already cancelled creates nothing; one cancelled while the
 		// container is being created lets the creation finish and records it
-		// below, so Cleanup stops it (see lifecycle).
+		// below, so Cleanup removes it (see lifecycle). A creation that
+		// outlives the server's shutdown grace is recorded after Cleanup has
+		// taken its list; the container carries this process as its owner,
+		// and the next server's sweep removes it (ADR-0015).
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}

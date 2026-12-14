@@ -472,3 +472,26 @@ func TestTheStartTimeDoesNotDependOnTheTimeZone(t *testing.T) {
 		t.Errorf("one process, two start times: %q (UTC) and %q (New York)", a, b)
 	}
 }
+
+// ctxProcs fails on an ended ctx, as ps under exec.CommandContext does.
+type ctxProcs struct{ fakeProcs }
+
+func (c *ctxProcs) Started(ctx context.Context, pid int) (string, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return "", false, err
+	}
+	return c.fakeProcs.Started(ctx, pid)
+}
+
+// Owner is read once for the life of the process, so a first caller whose
+// ctx has ended must not leave every later container unlabelled.
+func TestOwnerIsNotSpoiledByACancelledFirstCall(t *testing.T) {
+	m, _, _ := newEndingManager(true)
+	m.procs = &ctxProcs{*selfProcs()}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	o, err := m.Owner(ctx)
+	if err != nil || o == nil || o.Started != "T0" {
+		t.Errorf("Owner(cancelled ctx) = %+v, %v", o, err)
+	}
+}
