@@ -7,6 +7,9 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"github.com/nlink-jp/mcptool"
 	"github.com/nlink-jp/mcptool/serve"
@@ -57,16 +60,69 @@ func runServe(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	defer func() {
-		if cfg.Container.StopOnExit {
-			// Best-effort cleanup; we don't fail shutdown on Podman errors.
-			_ = mgr.Cleanup(context.Background())
-		}
-	}()
+	return holdSignals(func(ctx context.Context) error {
+		// The cleanup is deferred inside holdSignals: a client closes stdin
+		// and sends SIGTERM a few seconds later, which reaches the process
+		// while the cleanup runs, after serve.Run has let go of the signals
+		// (ADR-0015).
+		defer cleanupWorkspaces(mgr, cfg, logger)
+		go sweepLeftovers(ctx, mgr, logger)
+		// serve.Run cancels the server's ctx on SIGINT and SIGTERM, and
+		// returns nil for EOF and for a signal's cancellation (ADR-0014).
+		return serve.Run(ctx, srv, serve.Options{Stdin: serveStdin, Stdout: serveStdout, Logger: logger})
+	})
+}
 
-	// serve.Run cancels the server's ctx on SIGINT and SIGTERM, and returns nil
-	// for EOF and for a signal's cancellation (ADR-0014).
-	return serve.Run(context.Background(), srv, serve.Options{Stdin: serveStdin, Stdout: serveStdout, Logger: logger})
+// holdSignals runs fn under a ctx that SIGINT or SIGTERM cancels, and keeps
+// the two signals caught until fn returns. serve.Run releases its own hold
+// once Serve returns — on EOF, before any signal has come — so without this
+// the client's SIGTERM that follows its closing stdin ended the process in
+// the middle of stop_on_exit's cleanup, and the containers stayed running
+// (ADR-0015, after voice-studio-mcp's). A later signal is absorbed; the way
+// out of a cleanup that hangs is workspace's cleanupTimeout, or SIGKILL.
+func holdSignals(fn func(ctx context.Context) error) error {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	return fn(ctx)
+}
+
+// cleanupWorkspaces removes the containers this server created, when
+// stop_on_exit is set, and says so at info: the log is where an operator
+// looks when containers are left behind.
+func cleanupWorkspaces(mgr *workspace.Manager, cfg *config.Config, logger *slog.Logger) {
+	if !cfg.Container.StopOnExit {
+		return
+	}
+	start := time.Now()
+	n, err := mgr.Cleanup(context.Background())
+	if err != nil {
+		logger.Warn("workspace cleanup", "containers", n, "took", time.Since(start).Round(time.Millisecond), "err", err)
+		return
+	}
+	logger.Info("workspace cleanup", "containers", n, "took", time.Since(start).Round(time.Millisecond))
+}
+
+// sweepTimeout bounds the start-up sweep.
+const sweepTimeout = 2 * time.Minute
+
+// sweepLeftovers removes, in the background, the containers whose owning
+// server is gone (workspace.Manager.Sweep): a cleanup that never ran — the
+// server was killed — or was cut short. It runs beside the serving, so
+// initialize does not wait for podman.
+func sweepLeftovers(ctx context.Context, mgr *workspace.Manager, logger *slog.Logger) {
+	if owner, err := mgr.Owner(ctx); err != nil {
+		logger.Warn("containers will carry no owner labels: a server killed before its cleanup leaves them for good", "err", err)
+	} else if owner != nil {
+		logger.Info("containers end with this process", "owner_pid", owner.PID)
+	}
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sweepTimeout)
+	defer cancel()
+	res, err := mgr.Sweep(sctx)
+	if err != nil {
+		logger.Warn("sweep of leftover containers", "removed", res.Removed, "kept", res.Kept, "failed", res.Failed, "err", err)
+		return
+	}
+	logger.Info("sweep of leftover containers", "removed", res.Removed, "kept", res.Kept)
 }
 
 // newServer builds the MCP server that serve runs: the initialize-time

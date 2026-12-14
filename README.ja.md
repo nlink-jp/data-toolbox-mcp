@@ -95,6 +95,22 @@ default_row_limit = 20000
 
 全スキーマは [`config.example.toml`](config.example.toml) を参照。Claude Desktop / Cursor の完全な設定手順 + トラブルシュートは [`docs/ja/reference/client-setup.ja.md`](docs/ja/reference/client-setup.ja.md)。
 
+## コンテナの始末
+
+ワークスペースごとにコンテナが 1 つ立つ（`data-toolbox-mcp-<workspace_id>-<work_dir のダイジェスト>`）。クライアントはセッションごとにサーバを 1 本起動するので、複数のサーバが同時に Podman を使うことがある。`stop_on_exit = true`（既定）のとき（[ADR-0015](docs/ja/adr/0015-containers-end-with-their-server.ja.md)）:
+
+- サーバは終わるとき（クライアントが stdin を閉じた、または SIGINT・SIGTERM を送った）、自分のコンテナをまとめて消す。1 秒もかからない。消し終わるまで SIGINT と SIGTERM は受け流す（長くて 30 秒）。SIGKILL ならすぐ止まる。
+- コンテナには、作ったサーバの PID と起動時刻をラベル（`owner_pid`・`owner_started`）で付ける。どのサーバも起動のたびに、持ち主がもういないコンテナ（片づけの前に kill されたサーバのもの）を裏で消す。動いているサーバのコンテナには触れない。
+- コンテナが止まっているワークスペース（片づけが切れた、Podman machine を再起動した）は、次の呼び出しで新しいコンテナになる。
+
+`stop_on_exit = false` のときは、コンテナに持ち主を付けない。掃除の対象にならず、動いたまま残り、次のサーバが付け直す。
+
+v0.10.0 以前に作られたコンテナには持ち主が無く、自動では消えない。data-toolbox のコンテナを全部消すには、ほかのセッションが data-toolbox を使っていないときにだけ、次を実行する。ホスト側のワークスペースのデータには影響しない。
+
+```bash
+podman ps -aq --filter label=app=data-toolbox-mcp | xargs podman rm -f -t 0
+```
+
 ## サブコマンド
 
 | コマンド | 役割 |
@@ -149,7 +165,7 @@ default_row_limit = 20000
 - [`docs/ja/reference/client-setup.ja.md`](docs/ja/reference/client-setup.ja.md) — Claude Desktop / Cursor 接続手順
 - [`docs/ja/reference/v0.3.0-plan.ja.md`](docs/ja/reference/v0.3.0-plan.ja.md) — v0.3.0 開発計画
 - [`docs/ja/reference/v0.4.0-plan.ja.md`](docs/ja/reference/v0.4.0-plan.ja.md) — v0.4.0 開発計画
-- [`docs/ja/adr/`](docs/ja/adr/) — ADR-0001〜0010 計 10 件: workspace_id, Podman, Python 限定, stdio, ローカル build 配布, workspace 管理+describe_runtime, コンテナパッケージ拡張, attach_files, load_from_work, v0.4.0 UX polish
+- [`docs/ja/adr/`](docs/ja/adr/) — ADR-0001〜0015 計 15 件: workspace_id, Podman, Python 限定, stdio, ローカル build 配布, workspace 管理+describe_runtime, コンテナパッケージ拡張, attach_files, load_from_work, v0.4.0 UX polish, work_dir の契約, pathguard, MCP プロトコルを nlink-jp/mcp に, ツールの作法を nlink-jp/mcptool に, コンテナはサーバとともに終わる
 
 ## 謝辞
 

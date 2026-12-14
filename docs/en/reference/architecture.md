@@ -264,6 +264,7 @@ Per the `feedback_in_memory_disk_sync` memory, all state syncing **goes through 
   4. If the directory is absent, create it and `podman run` a new container
 - The server does not eagerly load existing disk state at startup (lazy: only touched at ensure time)
 - Whether to stop containers when the server stops or "leave them running and reattach on next ensure" is toggled by `[container] stop_on_exit = true|false` (default true, conservative)
+- A container found by name at ensure time is attached to only when it is running and its owner (§6.4) lives or is not recorded; otherwise it is removed and a new one started (ADR-0015)
 
 ## 5. Error & lifecycle
 
@@ -279,13 +280,14 @@ Per the `feedback_mcp_proxy_always_responds` memory, **MCP requests are never le
 
 ### 5.3 Container crash
 
-- If `podman exec` errors because the container disappeared, remove from in-memory map and return a JSON-RPC error
+- If `podman exec` fails with podman's own exit code 125 and the container is not running (stopped, removed, or replaced under the same name), remove the handle from the in-memory map and return a `container_failed` error; the code is not re-run (ADR-0015)
 - The next call for the same workspace_id triggers ensure, auto-recovering
 
 ### 5.4 MCP disconnect
 
 - When stdio EOFs, perform a graceful shutdown
-- Stop containers per config (or leave them running)
+- Remove containers per config (or leave them running): `podman rm -f -t 0`, all at once, bounded by 30 seconds
+- SIGINT and SIGTERM stay caught until that cleanup is done: a client sends SIGTERM a few seconds after closing stdin (ADR-0015)
 - In-flight requests are interrupted without waiting for completion (cleaned up by timeout)
 
 ## 6. Security model
@@ -323,8 +325,9 @@ Per the `feedback_security_first` memory, this is integrated from Day-1 in Phase
 ### 6.4 Container leak prevention
 
 - Every container is labeled `app=data-toolbox-mcp`
-- On server start and stop, `podman ps --filter label=app=data-toolbox-mcp` discovers orphans
-- Orphan containers are either reattached at ensure time or force-removed and restarted
+- A server with `stop_on_exit = true` also labels its containers with its owner: `owner_pid` and `owner_started` (the process's start time, which tells a reused PID apart)
+- On server start, in the background, `podman ps --filter label=app=data-toolbox-mcp` lists the containers, and those whose owner is gone are removed by ID. One without owner labels, or whose owner cannot be judged, is kept: several servers share Podman (ADR-0015)
+- At ensure time, a stopped container, or a running one whose owner is gone, is removed and a new one started
 
 ## 7. Testability
 

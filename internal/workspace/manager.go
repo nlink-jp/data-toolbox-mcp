@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -40,6 +41,12 @@ type Manager struct {
 	podman     *PodmanClient
 	check      func(dir string) error
 	workspaces map[string]*Workspace
+
+	procs          processTable
+	ownerOnce      sync.Once
+	owner          *Owner
+	ownerErr       error
+	cleanupTimeout time.Duration
 }
 
 // NewManager wires a manager around the config, a podman client and the
@@ -54,7 +61,34 @@ func NewManager(cfg *config.Config, podman *PodmanClient, check func(dir string)
 		podman:     podman,
 		check:      check,
 		workspaces: make(map[string]*Workspace),
+
+		procs:          osProcesses{},
+		cleanupTimeout: cleanupTimeout,
 	}
+}
+
+// Owner returns the process the containers this manager creates end with:
+// this one, when stop_on_exit is set (ADR-0015). It is nil when stop_on_exit
+// is off — those containers are meant to outlive the server — and nil with an
+// error when this process's start time cannot be read; its containers then
+// carry no owner labels, are still removed at exit, and are never swept.
+func (m *Manager) Owner(ctx context.Context) (*Owner, error) {
+	if !m.cfg.Container.StopOnExit {
+		return nil, nil
+	}
+	m.ownerOnce.Do(func() {
+		pid := os.Getpid()
+		started, found, err := m.procs.Started(ctx, pid)
+		switch {
+		case err != nil:
+			m.ownerErr = err
+		case !found:
+			m.ownerErr = fmt.Errorf("ps does not list this process (%d)", pid)
+		default:
+			m.owner = &Owner{PID: pid, Started: started}
+		}
+	})
+	return m.owner, m.ownerErr
 }
 
 // judge applies the workspace check to <workDir>/<id>.
@@ -103,10 +137,23 @@ func (m *Manager) Ensure(ctx context.Context, workDir, id string) (*Workspace, e
 		return nil, err
 	}
 
-	// Reuse existing container if present.
-	containerID, err := m.podman.FindByName(ctx, w.ContainerName)
+	// Reuse the container of that name if it can serve; replace it if not.
+	found, err := m.podman.Find(ctx, w.ContainerName)
 	if err != nil {
 		return nil, err
+	}
+	containerID := ""
+	if found != nil {
+		if m.reusable(ctx, *found) {
+			containerID = found.ID
+		} else {
+			lctx, cancel := lifecycle(ctx)
+			err := m.podman.Remove(lctx, found.ID)
+			cancel()
+			if err != nil {
+				return nil, fmt.Errorf("replace the workspace's %s container: %w", found.State, err)
+			}
+		}
 	}
 	if containerID == "" {
 		// A call already cancelled creates nothing; one cancelled while the
@@ -115,6 +162,7 @@ func (m *Manager) Ensure(ctx context.Context, workDir, id string) (*Workspace, e
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		owner, _ := m.Owner(ctx) // without one the container is unlabelled: removed at exit, never swept
 		lctx, cancel := lifecycle(ctx)
 		defer cancel()
 		containerID, err = m.podman.Run(lctx, RunOpts{
@@ -125,6 +173,7 @@ func (m *Manager) Ensure(ctx context.Context, workDir, id string) (*Workspace, e
 			Memory:      m.cfg.Container.Limits.Memory,
 			Network:     m.cfg.Container.Limits.Network,
 			Userns:      defaultUserns(),
+			Owner:       owner,
 			Mounts: []Mount{
 				// /work bind-mount alone exposes the DuckDB file at
 				// /work/analysis.duckdb (it lives inside HostWorkDir).
@@ -138,6 +187,25 @@ func (m *Manager) Ensure(ctx context.Context, workDir, id string) (*Workspace, e
 	w.ContainerID = containerID
 	m.remember(workDir, id, w)
 	return w, nil
+}
+
+// reusable decides whether Ensure may attach to a container it found by name
+// (ADR-0015). One that is not running cannot take an exec: it is replaced —
+// attaching to it used to fail every execute_code with podman's 125 until the
+// workspace was deleted. A running one whose owner is gone is replaced too:
+// another server's sweep would remove it under us. A running one whose owner
+// lives, or that has no owner labels, or whose owner cannot be judged, is
+// attached to as before.
+func (m *Manager) reusable(ctx context.Context, c Container) bool {
+	if !c.Running() {
+		return false
+	}
+	o, ok := c.Owner()
+	if !ok {
+		return true
+	}
+	alive, known := ownerAlive(ctx, m.procs, o)
+	return alive || !known
 }
 
 // makeWorkDir creates <workDir>/<id>/work and refuses a workspace whose
@@ -221,20 +289,15 @@ func containerName(workDir, id string) string {
 	return "data-toolbox-mcp-" + id + "-" + hex.EncodeToString(sum[:4])
 }
 
-// Release stops and removes the container for id. Disk state (analysis.duckdb,
-// work/) is preserved so the workspace can be ensured again later.
+// Release removes the container for id. Disk state (analysis.duckdb, work/)
+// is preserved so the workspace can be ensured again later.
 func (m *Manager) Release(ctx context.Context, workDir, id string) error {
 	w, ok := m.forget(workDir, id)
 	if !ok {
 		return nil
 	}
-
 	lctx, cancel := lifecycle(ctx)
 	defer cancel()
-	if err := m.podman.Stop(lctx, w.ContainerID); err != nil {
-		// Continue to rm even if stop failed (container may already be stopped).
-		_ = err
-	}
 	return m.podman.Remove(lctx, w.ContainerID)
 }
 
@@ -256,17 +319,46 @@ func lifecycle(ctx context.Context) (context.Context, context.CancelFunc) {
 // timeout. A timeout of 0 means no timeout. Returns the container's stdout,
 // stderr, and exit code. A non-zero exit code is not itself an error — the
 // caller checks ExitCode (e.g. script errors are propagated via stderr).
+//
+// Exit 125 is podman's own failure. When the container behind w is then not
+// running — stopped, removed, or replaced under the same name — the handle is
+// dropped and Exec answers an error, so the next call's Ensure starts a new
+// container (architecture §5.3, ADR-0015). The command is not run again: it
+// cannot be told whether it ran part-way. A script that itself exits 125 in
+// a running container is returned as a result, as any other exit code.
 func (m *Manager) Exec(ctx context.Context, w *Workspace, cmd []string, timeout time.Duration) (*ExecResult, error) {
+	runCtx := ctx
 	if timeout > 0 {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, timeout)
+		runCtx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
-	return m.podman.Exec(ctx, ExecOpts{
+	res, err := m.podman.Exec(runCtx, ExecOpts{
 		ContainerID: w.ContainerID,
 		Cmd:         cmd,
 	})
+	if err != nil || res.ExitCode != podmanFailed {
+		return res, err
+	}
+	fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stateCheckTimeout)
+	defer cancel()
+	c, ferr := m.podman.Find(fctx, w.ContainerName)
+	if ferr != nil || (c != nil && c.Running() && c.ID == w.ContainerID) {
+		return res, nil
+	}
+	if cached, ok := m.lookup(w.WorkDir, w.ID); ok && cached == w {
+		m.forget(w.WorkDir, w.ID)
+	}
+	return nil, errors.New("the workspace's container is no longer running (it was stopped or removed " +
+		"outside this call), so the code did not run or did not finish; call again to start a new container")
 }
+
+// podmanFailed is the exit code podman answers for its own failure, as
+// opposed to one from the command it ran.
+const podmanFailed = 125
+
+// stateCheckTimeout bounds the look at a container after a failed exec.
+const stateCheckTimeout = 30 * time.Second
 
 // defaultUserns returns the --userns spec to pass to podman so the container
 // can write to bind-mounted host files. On rootless Podman we map the current
@@ -468,21 +560,88 @@ func (m *Manager) Delete(ctx context.Context, workDir, id string) error {
 	return nil
 }
 
-// Cleanup stops every tracked workspace. Intended for graceful shutdown.
-// Returns the first error encountered but always attempts every workspace.
-func (m *Manager) Cleanup(ctx context.Context) error {
+// cleanupTimeout bounds the whole of Cleanup. The signals are held while it
+// runs (cmd's holdSignals), so this bound is the way out of a podman that
+// hangs; a container it leaves behind is swept by the next server's start
+// (ADR-0015).
+const cleanupTimeout = 30 * time.Second
+
+// Cleanup removes every tracked workspace's container, all at once, and
+// returns how many it tried. Intended for the server's exit. Removing one
+// container takes a fraction of a second (Remove), and the removals run side
+// by side, so a client that sends SIGTERM a few seconds after closing stdin
+// finds them done. Every workspace is attempted; the errors are joined.
+func (m *Manager) Cleanup(ctx context.Context) (int, error) {
 	m.mu.Lock()
 	tracked := make([]*Workspace, 0, len(m.workspaces))
-	for _, w := range m.workspaces {
+	for key, w := range m.workspaces {
 		tracked = append(tracked, w)
+		delete(m.workspaces, key)
 	}
 	m.mu.Unlock()
 
-	var firstErr error
-	for _, w := range tracked {
-		if err := m.Release(ctx, w.WorkDir, w.ID); err != nil && firstErr == nil {
-			firstErr = err
-		}
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), m.cleanupTimeout)
+	defer cancel()
+	errs := make([]error, len(tracked))
+	var wg sync.WaitGroup
+	for i, w := range tracked {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := m.podman.Remove(cctx, w.ContainerID); err != nil {
+				errs[i] = fmt.Errorf("%s: %w", w.ContainerName, err)
+			}
+		}()
 	}
-	return firstErr
+	wg.Wait()
+	return len(tracked), errors.Join(errs...)
+}
+
+// SweepResult is what Sweep did.
+type SweepResult struct {
+	Removed int // containers whose owner is gone, removed
+	Kept    int // containers with a live owner, or none recorded, or one that could not be judged
+	Failed  int // removals that failed
+}
+
+// Sweep removes the containers whose owner is gone: every container this
+// server's binary created (Label) whose owner labels name a process that no
+// longer runs, or a later process under the same PID (ADR-0015). Several
+// servers run side by side, one per client session, so a container is never
+// removed for carrying Label alone: one without owner labels — created with
+// stop_on_exit = false, or by v0.10.0 and before — and one whose owner cannot
+// be judged are kept. Containers are removed by ID, so one that an Ensure has
+// just replaced under the same name is not touched.
+func (m *Manager) Sweep(ctx context.Context) (SweepResult, error) {
+	var res SweepResult
+	all, err := m.podman.ListLabeled(ctx)
+	if err != nil {
+		return res, err
+	}
+	judged := map[Owner]bool{} // owner -> may be removed
+	var errs []error
+	for _, c := range all {
+		o, ok := c.Owner()
+		if !ok {
+			res.Kept++
+			continue
+		}
+		gone, seen := judged[o]
+		if !seen {
+			alive, known := ownerAlive(ctx, m.procs, o)
+			gone = known && !alive
+			judged[o] = gone
+		}
+		if !gone {
+			res.Kept++
+			continue
+		}
+		if err := m.podman.Remove(ctx, c.ID); err != nil {
+			res.Failed++
+			errs = append(errs, err)
+			continue
+		}
+		res.Removed++
+	}
+	return res, errors.Join(errs...)
 }

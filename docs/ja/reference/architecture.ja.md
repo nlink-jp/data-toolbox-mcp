@@ -263,6 +263,7 @@ type Workspace struct {
   4. ディレクトリが無ければ作成、`podman run` で新規コンテナ起動
 - サーバー起動時に既存ディスク状態を eager に読み込まない（lazy: ensure 時に初めて触れる）
 - サーバー停止時にコンテナを停止するか「動かしっぱなしで次回 ensure 時に再利用」するかは、設定 `[container] stop_on_exit = true|false` で切替（default true、安全寄り）
+- ensure 時に名前で見つけたコンテナは、running で、持ち主（§6.4）が生きているか記録されていないときだけ付け直す。それ以外は消して新しく起動する（ADR-0015）
 
 ## 5. Error & lifecycle
 
@@ -278,13 +279,14 @@ type Workspace struct {
 
 ### 5.3 コンテナクラッシュ
 
-- `podman exec` がコンテナ消失でエラーを返したら、in-memory map から削除し、エラーを JSON-RPC で返却
+- `podman exec` が podman 自身の終了コード 125 で失敗し、コンテナが running でない（止まった・消えた・同じ名前で作り直された）ときは、in-memory map から削除し、`container_failed` を返す。コードは再実行しない（ADR-0015）
 - 次回同 workspace_id 呼び出しで ensure が走り、自動復旧
 
 ### 5.4 MCP 切断
 
 - stdio が EOF を受けたら graceful shutdown
-- 設定に従いコンテナを停止する（または継続）
+- 設定に従いコンテナを消す（または継続）。`podman rm -f -t 0` を全部同時に、全体で 30 秒まで
+- その片づけが終わるまで SIGINT・SIGTERM は受け流す。クライアントは stdin を閉じた数秒後に SIGTERM を送る（ADR-0015）
 - 進行中のリクエストは完了を待たずに中断（タイムアウトで cleanup）
 
 ## 6. Security model
@@ -322,8 +324,9 @@ type Workspace struct {
 ### 6.4 コンテナリーク防止
 
 - すべてのコンテナにラベル `app=data-toolbox-mcp` を付与
-- サーバー起動時 / 終了時に `podman ps --filter label=app=data-toolbox-mcp` で孤児を検出
-- 孤児コンテナは ensure 時に再 attach するか、強制削除して新規起動
+- `stop_on_exit = true` のサーバーは、持ち主のラベル `owner_pid` と `owner_started`（プロセスの起動時刻。使い回された PID を見分ける）も付ける
+- サーバー起動時に裏で `podman ps --filter label=app=data-toolbox-mcp` でコンテナを並べ、持ち主がもういないものを ID で消す。持ち主のラベルが無いもの・持ち主を判定できないものは残す。複数のサーバーが Podman を共有するため（ADR-0015）
+- ensure 時に、止まっているコンテナと、running でも持ち主がいないコンテナは消して新規起動
 
 ## 7. Testability
 

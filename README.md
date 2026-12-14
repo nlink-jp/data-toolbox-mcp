@@ -96,6 +96,22 @@ default_row_limit = 20000
 
 See [`config.example.toml`](config.example.toml) for the full schema. Full client setup — Claude Desktop, Cursor, troubleshooting — is in [`docs/en/reference/client-setup.md`](docs/en/reference/client-setup.md).
 
+## Container lifecycle
+
+Each workspace runs in its own container, `data-toolbox-mcp-<workspace_id>-<digest of work_dir>`. A client starts one server per session, so several servers may share Podman at once. With `stop_on_exit = true` (the default) ([ADR-0015](docs/en/adr/0015-containers-end-with-their-server.md)):
+
+- When the server exits — the client closed stdin, or sent SIGINT/SIGTERM — it removes its containers, all at once, in well under a second. It keeps SIGINT and SIGTERM caught until that is done (30 seconds at most); SIGKILL still ends it at once.
+- Its containers carry its PID and start time (labels `owner_pid`, `owner_started`). Whenever a server starts, it removes in the background the containers whose owner is gone — a server killed before its cleanup ran. The containers of servers still running are never touched.
+- A workspace whose container has stopped (a cut cleanup, a Podman machine restart) gets a new container on its next call.
+
+With `stop_on_exit = false`, containers carry no owner, are never swept, and stay running for the next server to reattach.
+
+Containers created by v0.10.0 and earlier carry no owner and are not removed automatically. To remove every data-toolbox container — only while no other session is using data-toolbox — run the following; the workspace data on the host is not affected:
+
+```bash
+podman ps -aq --filter label=app=data-toolbox-mcp | xargs podman rm -f -t 0
+```
+
 ## Subcommands
 
 | Command | Purpose |
@@ -150,7 +166,7 @@ Full model: [`docs/en/reference/architecture.md`](docs/en/reference/architecture
 - [`docs/en/reference/client-setup.md`](docs/en/reference/client-setup.md) — Claude Desktop / Cursor setup
 - [`docs/en/reference/v0.3.0-plan.md`](docs/en/reference/v0.3.0-plan.md) — v0.3.0 development plan
 - [`docs/en/reference/v0.4.0-plan.md`](docs/en/reference/v0.4.0-plan.md) — v0.4.0 development plan
-- [`docs/en/adr/`](docs/en/adr/) — ten ADRs (0001–0010): workspace_id, Podman, Python-only, stdio, local-build distribution, workspace mgmt + describe_runtime, container package scope, `attach_files`, `load_from_work`, and v0.4.0 UX polish
+- [`docs/en/adr/`](docs/en/adr/) — fifteen ADRs (0001–0015): workspace_id, Podman, Python-only, stdio, local-build distribution, workspace mgmt + describe_runtime, container package scope, `attach_files`, `load_from_work`, v0.4.0 UX polish, the work_dir contract, pathguard, the MCP protocol through nlink-jp/mcp, the tool conventions through nlink-jp/mcptool, and containers ending with their server
 
 ## Acknowledgements
 

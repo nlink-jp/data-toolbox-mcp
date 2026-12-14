@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Workspace containers no longer outlive their server** (ADR-0015). With
+  `stop_on_exit = true`, a client's exit left them Running or Exited: the
+  stop waited 10 seconds per container (the image's `sleep` ignores
+  SIGTERM), the containers were stopped one after another, and the SIGTERM a
+  client sends a few seconds after closing stdin ended the process in the
+  middle of it — measured on v0.10.0, 2 of 3 containers stayed Running.
+  - A container is removed with `podman rm -f -t 0` (about 0.2 s), and the
+    exit cleanup removes them all at once, bounded by 30 seconds.
+  - SIGINT and SIGTERM stay caught until that cleanup is done. This reverses
+    v0.10.0's "a second Ctrl+C cuts the cleanup short"; SIGKILL still ends
+    the process at once.
+  - Containers carry their server's PID and start time (labels `owner_pid`,
+    `owner_started`, written only with `stop_on_exit = true`). Every server
+    start removes, in the background, the containers whose owner is gone.
+    Containers without those labels — created with `stop_on_exit = false`,
+    or by v0.10.0 and before — are never removed automatically; the README
+    gives the command to remove them.
+  - `delete_workspace` no longer waits 10 seconds for a running container.
+- **A workspace whose container had stopped could not run code** until it was
+  deleted: the server attached to the stopped container by name and every
+  `execute_code` failed with podman's exit 125. A stopped container, or a
+  running one whose owner is gone, is now replaced. When a container goes
+  away under a running server, the call answers `container_failed` and the
+  next call starts a new one.
+- **`make test` started a real container on every run and never removed it**
+  (`data-toolbox-mcp-nope-…`, from `TestMetaAndArgumentGiveTheSameAnswer`).
+  Unit tests now point at a podman binary that does not exist, and
+  `TestUnitTestsNeverReachPodman` keeps the real client in the opt-in
+  integration tests.
+- The exit cleanup and the start-up sweep log what they did at info.
+
 ## [0.10.0] - 2026-11-29
 
 ### Changed

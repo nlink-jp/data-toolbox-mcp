@@ -67,11 +67,17 @@ func (h *fakeHost) Run(_ context.Context, _ string, args ...string) ([]byte, []b
 			if re != nil && !re.MatchString(name) {
 				continue
 			}
-			if format == "{{.State}}" {
+			switch format {
+			case "{{.State}}":
 				out = append(out, "running")
-			} else {
+			case "json":
+				out = append(out, `{"Id":"`+id+`","State":"running","Labels":{"app":"data-toolbox-mcp"}}`)
+			default:
 				out = append(out, id)
 			}
+		}
+		if format == "json" {
+			return []byte("[" + strings.Join(out, ",") + "]"), nil, 0, nil
 		}
 		return []byte(strings.Join(out, "\n")), nil, 0, nil
 	case "rm":

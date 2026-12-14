@@ -3,9 +3,11 @@ package workspace
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -13,6 +15,15 @@ import (
 // Label is the Podman container label used to tag every container created by
 // this server. Orphan detection (architecture §6.4) filters on this label.
 const Label = "app=data-toolbox-mcp"
+
+// The owner labels name the server process a container ends with (ADR-0015):
+// its PID and its start time, which tells a reused PID apart. Only a server
+// with stop_on_exit = true writes them; a container without them is never
+// swept.
+const (
+	labelOwnerPID     = "owner_pid"
+	labelOwnerStarted = "owner_started"
+)
 
 // runner abstracts external command execution so tests can substitute a fake.
 // This is NOT a container-engine abstraction (forbidden by ADR-0002); it is
@@ -76,6 +87,9 @@ type RunOpts struct {
 	// container's uid 1000 (USER directive in the runtime Dockerfile) is the
 	// host user. See shell-agent-v2 ADR-0004.
 	Userns string
+	// Owner, when set, is written as the owner labels: the container ends
+	// with that process (ADR-0015).
+	Owner *Owner
 }
 
 // Run starts a detached container and returns its ID.
@@ -84,6 +98,11 @@ func (c *PodmanClient) Run(ctx context.Context, opts RunOpts) (string, error) {
 		"--label", Label,
 		"--label", "workspace_id=" + opts.WorkspaceID,
 		"--name", opts.Name,
+	}
+	if opts.Owner != nil {
+		args = append(args,
+			"--label", labelOwnerPID+"="+strconv.Itoa(opts.Owner.PID),
+			"--label", labelOwnerStarted+"="+opts.Owner.Started)
 	}
 	if opts.CPU != "" {
 		args = append(args, "--cpus", opts.CPU)
@@ -223,21 +242,15 @@ func (c *PodmanClient) FindByName(ctx context.Context, name string) (string, err
 	return strings.TrimSpace(string(stdout)), nil
 }
 
-// Stop stops the container.
-func (c *PodmanClient) Stop(ctx context.Context, containerID string) error {
-	_, stderr, code, err := c.runner.Run(ctx, c.binary, "stop", containerID)
-	if err != nil && code == -1 {
-		return fmt.Errorf("podman stop: %w", err)
-	}
-	if code != 0 {
-		return fmt.Errorf("podman stop (exit %d): %s", code, string(stderr))
-	}
-	return nil
-}
-
-// Remove forcibly removes the container.
+// Remove removes the container at once: `rm -f -t 0` kills it without the
+// stop timeout. The image's PID 1 is `sleep infinity`, which ignores SIGTERM,
+// so the default stop always waited the full 10 seconds before SIGKILL
+// (10.12 s measured against 0.19 s), and a server's exit cleanup ran out of
+// time. The container holds no state of its own — /work is on the host — so
+// there is nothing the wait protects (ADR-0015). A container already gone is
+// not an error (podman 6.2.1 exits 0).
 func (c *PodmanClient) Remove(ctx context.Context, containerID string) error {
-	_, stderr, code, err := c.runner.Run(ctx, c.binary, "rm", "-f", containerID)
+	_, stderr, code, err := c.runner.Run(ctx, c.binary, "rm", "-f", "-t", "0", containerID)
 	if err != nil && code == -1 {
 		return fmt.Errorf("podman rm: %w", err)
 	}
@@ -247,22 +260,72 @@ func (c *PodmanClient) Remove(ctx context.Context, containerID string) error {
 	return nil
 }
 
-// ListByLabel returns container IDs matching the given label
-// (e.g. "app=data-toolbox-mcp").
-func (c *PodmanClient) ListByLabel(ctx context.Context, label string) ([]string, error) {
+// Container is what `podman ps --format json` says about one container.
+type Container struct {
+	ID     string            `json:"Id"`
+	State  string            `json:"State"`
+	Labels map[string]string `json:"Labels"`
+}
+
+// Running reports whether the container can take an exec.
+func (c Container) Running() bool { return c.State == "running" }
+
+// Owner returns the process the container ends with, read from its owner
+// labels; ok is false when it has none or they cannot be read.
+func (c Container) Owner() (Owner, bool) {
+	ps, okPID := c.Labels[labelOwnerPID]
+	started, okStarted := c.Labels[labelOwnerStarted]
+	if !okPID || !okStarted || started == "" {
+		return Owner{}, false
+	}
+	pid, err := strconv.Atoi(ps)
+	if err != nil || pid <= 0 {
+		return Owner{}, false
+	}
+	return Owner{PID: pid, Started: started}, true
+}
+
+// psJSON runs `podman ps -a --filter <filter> --format json`.
+func (c *PodmanClient) psJSON(ctx context.Context, filter string) ([]Container, error) {
 	stdout, stderr, code, err := c.runner.Run(ctx, c.binary,
-		"ps", "-a", "--filter", "label="+label, "--format", "{{.ID}}")
+		"ps", "-a", "--filter", filter, "--format", "json")
 	if err != nil && code == -1 {
 		return nil, fmt.Errorf("podman ps: %w", err)
 	}
 	if code != 0 {
 		return nil, fmt.Errorf("podman ps (exit %d): %s", code, string(stderr))
 	}
-	trimmed := strings.TrimSpace(string(stdout))
-	if trimmed == "" {
+	if len(bytes.TrimSpace(stdout)) == 0 {
 		return nil, nil
 	}
-	return strings.Split(trimmed, "\n"), nil
+	var out []Container
+	if err := json.Unmarshal(stdout, &out); err != nil {
+		return nil, fmt.Errorf("podman ps: read the listing: %w", err)
+	}
+	return out, nil
+}
+
+// Find returns the container named name with its state and labels, or nil
+// when there is none.
+func (c *PodmanClient) Find(ctx context.Context, name string) (*Container, error) {
+	found, err := c.psJSON(ctx, exactName(name))
+	if err != nil {
+		return nil, err
+	}
+	switch len(found) {
+	case 0:
+		return nil, nil
+	case 1:
+		return &found[0], nil
+	default:
+		return nil, fmt.Errorf("podman ps: %d containers answer to the name %s", len(found), name)
+	}
+}
+
+// ListLabeled returns every container this server's binary created, by any
+// process: the ones carrying Label.
+func (c *PodmanClient) ListLabeled(ctx context.Context) ([]Container, error) {
+	return c.psJSON(ctx, "label="+Label)
 }
 
 // ImageExists reports whether the image is present locally.

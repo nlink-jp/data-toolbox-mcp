@@ -116,7 +116,7 @@ func TestEnsureReattachesExisting(t *testing.T) {
 	fr.respond = func(args []string) ([]byte, []byte, int, error) {
 		switch args[0] {
 		case "ps":
-			return []byte("existing-id\n"), nil, 0, nil
+			return []byte(`[{"Id":"existing-id","State":"running","Labels":{"app":"data-toolbox-mcp"}}]`), nil, 0, nil
 		case "run":
 			t.Errorf("Ensure should not have called podman run when container exists")
 			return nil, nil, 1, nil
@@ -148,45 +148,35 @@ func TestEnsureRejectsInvalidID(t *testing.T) {
 	}
 }
 
-func TestReleaseStopsAndRemoves(t *testing.T) {
+// Release removes the container with one `rm -f -t 0` and no stop: the
+// image's PID 1 ignores SIGTERM, so a stop waited 10 seconds for nothing
+// (ADR-0015).
+func TestReleaseIsOneImmediateRemoval(t *testing.T) {
 	cfg := config.Default()
 	work := t.TempDir()
 
 	fr := &fakeRunner{}
 	fr.respond = func(args []string) ([]byte, []byte, int, error) {
 		switch args[0] {
-		case "ps":
-			return []byte(""), nil, 0, nil
 		case "run":
 			return []byte("xyz\n"), nil, 0, nil
-		case "stop", "rm":
-			return nil, nil, 0, nil
 		}
 		return nil, nil, 0, nil
 	}
 
 	m := NewManager(cfg, newFakeClient(fr), allowAll)
+	m.procs = &fakeProcs{}
 	if _, err := m.Ensure(context.Background(), work, "gamma"); err != nil {
 		t.Fatalf("ensure: %v", err)
 	}
+	before := fr.callCount()
 	if err := m.Release(context.Background(), work, "gamma"); err != nil {
 		t.Fatalf("release: %v", err)
 	}
-
-	sawStop, sawRm := false, false
-	for _, c := range fr.calls {
-		if len(c) >= 2 && c[1] == "stop" {
-			sawStop = true
-		}
-		if len(c) >= 2 && c[1] == "rm" {
-			sawRm = true
-		}
-	}
-	if !sawStop {
-		t.Errorf("Release did not issue podman stop")
-	}
-	if !sawRm {
-		t.Errorf("Release did not issue podman rm")
+	got := fr.calls[before:]
+	want := []string{"podman", "rm", "-f", "-t", "0", "xyz"}
+	if len(got) != 1 || strings.Join(got[0], " ") != strings.Join(want, " ") {
+		t.Errorf("Release ran %q, want one %q", got, want)
 	}
 }
 

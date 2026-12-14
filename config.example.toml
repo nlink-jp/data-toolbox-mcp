@@ -19,8 +19,10 @@ log_file  = "~/.data-toolbox/logs/server.log"
 # Built locally by `data-toolbox-mcp build-runtime` (ADR-0005).
 image = "localhost/data-toolbox-runtime:latest"
 
-# If true, the server stops every workspace container on exit.
-# If false, containers stay running and are reattached on next ensure.
+# If true, the server removes its workspace containers on exit, and a server
+# starting later removes those whose server was killed before it could
+# (ADR-0015). If false, containers stay running and are reattached on next
+# ensure; they are never swept.
 stop_on_exit = true
 
 [container.limits]
