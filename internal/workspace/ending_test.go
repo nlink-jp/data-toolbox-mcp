@@ -451,3 +451,24 @@ func TestNormaliseStarted(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+// One process reads the same start time whatever the reader's time zone:
+// servers started from different shells judge each other's containers, and a
+// second spelling made a live owner look gone.
+func TestTheStartTimeDoesNotDependOnTheTimeZone(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no process table on windows")
+	}
+	var p osProcesses
+	read := func(tz string) string {
+		t.Setenv("TZ", tz)
+		s, found, err := p.Started(context.Background(), os.Getpid())
+		if err != nil || !found {
+			t.Fatalf("TZ=%s: %q %v %v", tz, s, found, err)
+		}
+		return s
+	}
+	if a, b := read("UTC"), read("America/New_York"); a != b {
+		t.Errorf("one process, two start times: %q (UTC) and %q (New York)", a, b)
+	}
+}

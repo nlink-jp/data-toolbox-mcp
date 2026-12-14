@@ -2,17 +2,13 @@ package workspace
 
 import (
 	"context"
-	"errors"
-	"fmt"
-	"os"
-	"os/exec"
-	"strconv"
 	"strings"
 )
 
 // Owner is the server process a container ends with (ADR-0015): its PID and
-// its start time as ps reports it. The start time tells a live process from
-// a later one that was given the same PID.
+// its start time as osProcesses.Started spells it. The start time tells a
+// live process from a later one that was given the same PID. It must read
+// the same for one process from any server: no time zone, no wall clock.
 type Owner struct {
 	PID     int
 	Started string
@@ -29,27 +25,9 @@ type processTable interface {
 	Started(ctx context.Context, pid int) (started string, found bool, err error)
 }
 
-// osProcesses reads the process table: existence through kill(pid, 0), the
-// start time through `ps -o lstart=` (macOS and Linux both have it).
+// osProcesses reads the process table: existence through kill(pid, 0)
+// (owner_unix.go), the start time per OS (owner_linux.go, owner_other.go).
 type osProcesses struct{}
-
-func (osProcesses) Started(ctx context.Context, pid int) (string, bool, error) {
-	cmd := exec.CommandContext(ctx, "ps", "-o", "lstart=", "-p", strconv.Itoa(pid))
-	cmd.Env = append(os.Environ(), "LC_ALL=C") // one spelling of the date, whoever wrote the label
-	out, err := cmd.Output()
-	started := normaliseStarted(string(out))
-	if err != nil {
-		var ee *exec.ExitError
-		if errors.As(err, &ee) && ee.ExitCode() == 1 && started == "" {
-			return "", false, nil // ps -p answers 1 with nothing for a process that is not there
-		}
-		return "", false, fmt.Errorf("ps -p %d: %w", pid, err)
-	}
-	if started == "" {
-		return "", false, fmt.Errorf("ps -p %d: no start time in the answer", pid)
-	}
-	return started, true, nil
-}
 
 // normaliseStarted folds the padding ps puts in its date ("Dec  4", trailing
 // blanks) to single spaces.
