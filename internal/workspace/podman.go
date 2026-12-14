@@ -45,7 +45,14 @@ type PodmanClient struct {
 
 // NewPodmanClient returns a client that invokes the `podman` binary on PATH.
 func NewPodmanClient() *PodmanClient {
-	return &PodmanClient{binary: "podman", runner: execRunner{}}
+	return NewPodmanClientAt("podman")
+}
+
+// NewPodmanClientAt returns a client that invokes the podman binary at
+// binary. Unit tests name one that does not exist, so that no test outside
+// the opt-in integration files creates a container (ADR-0015).
+func NewPodmanClientAt(binary string) *PodmanClient {
+	return &PodmanClient{binary: binary, runner: execRunner{}}
 }
 
 // Mount is a host->container bind mount.

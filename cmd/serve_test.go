@@ -30,7 +30,7 @@ func TestServedServerAnswersInitializeWithTheInstructions(t *testing.T) {
 		t.Fatal("tools.Instructions is empty; there is nothing to wire")
 	}
 	cfg := config.Default()
-	mgr := workspace.NewManager(cfg, workspace.NewPodmanClient(), tools.WorkspaceCheck)
+	mgr := workspace.NewManager(cfg, newPodmanClient(), tools.WorkspaceCheck)
 	build := func(t testing.TB) *mcptool.Server {
 		srv, err := newServer(nil, mgr, cfg)
 		if err != nil {

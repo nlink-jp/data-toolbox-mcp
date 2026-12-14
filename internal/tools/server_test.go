@@ -28,10 +28,17 @@ func newTestServer(t testing.TB) *mcptool.Server {
 		t.Fatal(err)
 	}
 	cfg := config.Default()
-	if err := Register(ms, workspace.NewManager(cfg, workspace.NewPodmanClient(), WorkspaceCheck), cfg); err != nil {
+	if err := Register(ms, workspace.NewManager(cfg, workspace.NewPodmanClientAt(missingPodman(t)), WorkspaceCheck), cfg); err != nil {
 		t.Fatal(err)
 	}
 	return ms
+}
+
+// missingPodman is a podman binary that does not exist: a unit test never
+// creates a container (ADR-0015). A call that reaches podman fails the same
+// way on every path.
+func missingPodman(t testing.TB) string {
+	return filepath.Join(t.TempDir(), "no-podman-in-unit-tests")
 }
 
 // toolErr runs one call that must fail before any work, and returns its

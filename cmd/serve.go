@@ -112,5 +112,10 @@ func init() {
 // manager, with the check that judges every <work_dir>/<workspace_id> — a
 // function so a test holds the wiring rather than a copy of it.
 func newWorkspaceManager(cfg *config.Config) *workspace.Manager {
-	return workspace.NewManager(cfg, workspace.NewPodmanClient(), tools.WorkspaceCheck)
+	return workspace.NewManager(cfg, newPodmanClient(), tools.WorkspaceCheck)
 }
+
+// newPodmanClient is the server's podman. Tests point it at a binary that
+// does not exist, so that no unit test creates or removes a container
+// (ADR-0015).
+var newPodmanClient = workspace.NewPodmanClient
